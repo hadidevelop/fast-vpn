@@ -5,25 +5,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// CI passes -PappVersionName=1.2.3 (from the git tag) and -PappVersionCode=<run number + 100>,
-// so every CI build has a higher versionCode than the one before (Android refuses downgrades).
-val appVersionName = (project.findProperty("appVersionName") as String?) ?: "2.0.0"
-val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 2
+// CI passes -PappVersionName / -PappVersionCode.
+val appVersionName = (project.findProperty("appVersionName") as String?) ?: "3.0.0"
+val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1000
 
-// Release signing: a stable key of your own, from environment variables (CI: repository secrets,
-// see README-fa.md and scripts/make-release-key.sh). Without them the build falls back to the debug key.
-val releaseStore = System.getenv("HADI_KEYSTORE_FILE")?.takeIf { it.isNotBlank() && file(it).exists() }
+// Release key from the environment; falls back to the debug key.
+val releaseStore = System.getenv("FASTVPN_KEYSTORE_FILE")?.takeIf { it.isNotBlank() && file(it).exists() }
 
 android {
-    namespace = "com.hark.vpn"
-    // Latest stable Android SDK: Android 17, API 37, minor release 37.2 (the current Compose needs 37.1+).
+    namespace = "com.fastvpn.app"
     compileSdk = 37
     compileSdkMinor = 2
 
     defaultConfig {
-        // Same id as before, so this version installs as an update of the old Hadi VPN.
-        applicationId = "com.hark.vpn"
-        // libv2ray.aar (gomobile -androidapi 24) and Arman's core (built for API 24) need 24.
+        applicationId = "com.fastvpn.app"
         minSdk = 24
         targetSdk = 37
         versionCode = appVersionCode
@@ -31,12 +26,18 @@ android {
     }
 
     signingConfigs {
+        // v1 + v2 + v3: some OEM installers are picky about v2-only APKs.
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
         if (releaseStore != null) {
             create("release") {
                 storeFile = file(releaseStore)
-                storePassword = System.getenv("HADI_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("HADI_KEY_ALIAS") ?: "hadi"
-                keyPassword = System.getenv("HADI_KEY_PASSWORD") ?: System.getenv("HADI_KEYSTORE_PASSWORD")
+                storePassword = System.getenv("FASTVPN_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("FASTVPN_KEY_ALIAS") ?: "fastvpn"
+                keyPassword = System.getenv("FASTVPN_KEY_PASSWORD") ?: System.getenv("FASTVPN_KEYSTORE_PASSWORD")
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
@@ -46,7 +47,7 @@ android {
 
     buildTypes {
         release {
-            // R8 is off on purpose: gomobile's JNI bindings are looked up by name.
+            // No R8: gomobile JNI bindings are looked up by name.
             isMinifyEnabled = false
             isShrinkResources = false
             isDebuggable = false
@@ -75,16 +76,14 @@ android {
 
     packaging {
         jniLibs {
-            // Native libraries are extracted at install time. Required: Arman's core
-            // (lib/<abi>/libarmancore.so) is an executable that the app starts from
-            // its native library folder, which only exists when they are extracted.
+            // libfastcore.so is an executable started from nativeLibraryDir, so libs must be extracted.
             useLegacyPackaging = true
         }
     }
 
     lint {
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = true
     }
 }
 
@@ -95,7 +94,6 @@ kotlin {
 }
 
 dependencies {
-    // libv2ray.aar is downloaded into app/libs by the GitHub workflow (pinned tag + sha256).
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
@@ -103,7 +101,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
-    // ProxyController: the in-app Firefox sign-in page goes through Arman's sign-in proxy.
     implementation("androidx.webkit:webkit:1.17.1")
 
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))

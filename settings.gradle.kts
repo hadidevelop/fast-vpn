@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "HadiVPN"
+rootProject.name = "FastVPN"
 include(":app")

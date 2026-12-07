@@ -1,21 +1,15 @@
 #!/usr/bin/env bash
-# Makes Hadi VPN's release signing key ONCE. Keep the .jks file and its password safe forever:
-# every future update must be signed with the same key, or Android refuses to install it over
-# the old app (and Play Protect sees a "new", unknown developer each time).
-#
+# Creates the release signing key. Keep the .jks and its password; updates must use the same key.
 #   scripts/make-release-key.sh [output.jks]
-#
-# Needs keytool (comes with any JDK). Prints the values to put into the repository secrets
-# KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS (and KEY_PASSWORD = the same password).
 set -euo pipefail
-out="${1:-hadi-release.jks}"
+out="${1:-fastvpn-release.jks}"
 [ -e "$out" ] && { echo "$out already exists; refusing to overwrite a signing key" >&2; exit 1; }
-alias=hadi
+alias=fastvpn
 read -r -s -p "New keystore password (at least 8 characters): " pw; echo
 [ ${#pw} -ge 8 ] || { echo "too short" >&2; exit 1; }
 keytool -genkeypair -v -storetype PKCS12 -keystore "$out" -alias "$alias" \
   -keyalg RSA -keysize 4096 -validity 10950 -storepass "$pw" -keypass "$pw" \
-  -dname "CN=HaDi VPN, O=HaDi VPN, C=IR"
+  -dname "CN=Fast VPN, O=hadidevelop"
 echo
 echo "Certificate SHA-256 (public, fine to share):"
 keytool -list -v -keystore "$out" -storepass "$pw" -alias "$alias" | grep -E "SHA256:"

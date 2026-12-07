@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Cleartext HTTP is off everywhere except loopback: the app talks to its own Arman core's
-     local API on 127.0.0.1 (never leaves the phone). Everything else must be HTTPS. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">

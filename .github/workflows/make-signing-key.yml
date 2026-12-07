@@ -1,13 +1,7 @@
 name: Make signing key (run once)
 
-# For people without a computer: makes the release signing key on GitHub's runner.
-# 1. First add the repository secret KEYSTORE_PASSWORD (a long password you keep safe).
-# 2. Actions > "Make signing key (run once)" > Run workflow.
-# 3. Download the artifact "signing-key" (kept 1 day). It holds hadi-release.jks (encrypted with
-#    your password) and hadi-release.jks.base64.txt. Put the text file's content into the secret
-#    KEYSTORE_BASE64, add KEY_ALIAS = hadi and KEY_PASSWORD = the same password, then delete the artifact
-#    (Actions > the run > Artifacts > trash icon) and keep hadi-release.jks + password backed up.
-# The key never appears in the log; without the password the file is useless.
+# Needs the KEYSTORE_PASSWORD secret. Download the artifact, put the .base64.txt content into
+# KEYSTORE_BASE64, set KEY_ALIAS=fastvpn, then delete the artifact.
 
 on:
   workflow_dispatch:
@@ -32,12 +26,12 @@ jobs:
             exit 1
           fi
           mkdir out
-          keytool -genkeypair -storetype PKCS12 -keystore out/hadi-release.jks -alias hadi \
+          keytool -genkeypair -storetype PKCS12 -keystore out/fastvpn-release.jks -alias fastvpn \
             -keyalg RSA -keysize 4096 -validity 10950 -storepass "$PW" -keypass "$PW" \
-            -dname "CN=HaDi VPN, O=HaDi VPN, C=IR"
-          base64 -w0 out/hadi-release.jks > out/hadi-release.jks.base64.txt
+            -dname "CN=Fast VPN, O=hadidevelop"
+          base64 -w0 out/fastvpn-release.jks > out/fastvpn-release.jks.base64.txt
           echo "Certificate fingerprint (public):"
-          keytool -list -v -keystore out/hadi-release.jks -storepass "$PW" -alias hadi | grep -E "SHA256:"
+          keytool -list -v -keystore out/fastvpn-release.jks -storepass "$PW" -alias fastvpn | grep -E "SHA256:"
       - uses: actions/upload-artifact@v7
         with:
           name: signing-key
