@@ -1,0 +1,155 @@
+name: Build APK
+
+# Builds Hadi VPN with both engines on free GitHub-hosted runners, with no private secrets:
+#   1. Arman VPN's Go core (arman-core/, GPL-3.0) for 4 Android ABIs -> app/src/main/jniLibs/<abi>/libarmancore.so
+#   2. the pinned prebuilt Xray core (libv2ray.aar) for the VLESS mode
+#   3. the APKs (per-ABI + universal), signed with the debug key unless you add the optional KEYSTORE_* secrets.
+# Arman VPN's own CI can also pull a private "build profile" (PROFILE_MODULE_REPO/KEY, PROFILE_RELAY_KEY):
+# that is optional tuning for its official releases and is NOT used here; the open-source core works without it.
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to create the GitHub Release on tag push
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Prebuilt Xray core for Android (2dust/AndroidLibXrayLite). Pinned tag + checksum.
+  LIBV2RAY_TAG: v26.12.2
+  LIBV2RAY_SHA256: dbee918663f4f84d647de39858a0432af0d0f06de8df52145fe4c60e5fd2d9c2
+  GRADLE_VERSION: '9.9.3'
+  # NDK used for the Go core's cgo parts (same major as Arman VPN uses).
+  NDK_VERSION: '27.2.12479018'
+  UPDATE_GEO_FILES: 'false'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Go (version from arman-core/go.mod)
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: arman-core/go.mod
+          cache-dependency-path: arman-core/go.sum
+
+      - name: Set up Gradle ${{ env.GRADLE_VERSION }}
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Install NDK and SDK 37.2
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "platforms;android-37.2" "build-tools;36.0.0" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION_NAME="${GITHUB_REF_NAME#v}"; else VERSION_NAME="2.0.${GITHUB_RUN_NUMBER}"; fi
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          # Always increasing (Android refuses to install a lower versionCode over a higher one);
+          # +100 keeps it above the versionCodes of the old Hadi VPN builds.
+          echo "VERSION_CODE=$(( GITHUB_RUN_NUMBER + 100 ))" >> "$GITHUB_ENV"
+
+      - name: Test Arman core (host)
+        working-directory: arman-core
+        run: |
+          go vet ./cmd/hadi-core ./mobile
+          go build -o /tmp/hadi-core ./cmd/hadi-core
+
+      - name: Build Arman core for Android (arm64-v8a, armeabi-v7a, x86_64, x86)
+        env:
+          ARMAN_CORE_VERSION: ${{ env.VERSION_NAME }}
+        run: bash scripts/build-arman-core.sh
+
+      - name: Download libv2ray.aar ${{ env.LIBV2RAY_TAG }}
+        run: |
+          mkdir -p app/libs
+          if ! echo "${LIBV2RAY_SHA256}  app/libs/libv2ray.aar" | sha256sum -c - 2>/dev/null; then
+            curl -fsSL --retry 3 -o app/libs/libv2ray.aar \
+              "https://github.com/2dust/AndroidLibXrayLite/releases/download/${LIBV2RAY_TAG}/libv2ray.aar"
+            echo "${LIBV2RAY_SHA256}  app/libs/libv2ray.aar" | sha256sum -c -
+          fi
+
+      - name: Download newest geo files (optional)
+        if: env.UPDATE_GEO_FILES == 'true'
+        run: |
+          base=https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download
+          mkdir -p app/src/main/assets
+          curl -fsSL --retry 3 -o app/src/main/assets/geoip.dat   "$base/geoip.dat"
+          curl -fsSL --retry 3 -o app/src/main/assets/geosite.dat "$base/geosite.dat"
+
+      - name: Build release APKs
+        env:
+          # Optional but strongly recommended: your own stable release key (README-fa.md, "کلید امضا").
+          # Without them the APK is signed with the runner's throw-away debug key.
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          HADI_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          HADI_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          HADI_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/release.jks"
+            export HADI_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+            [ -n "$HADI_KEY_ALIAS" ] || export HADI_KEY_ALIAS=hadi
+            [ -n "$HADI_KEY_PASSWORD" ] || export HADI_KEY_PASSWORD="$HADI_KEYSTORE_PASSWORD"
+            echo "Signing with your release key from the repository secrets."
+          else
+            echo "::warning::No KEYSTORE_BASE64 secret: signed with a temporary debug key. Play Protect warns more about debug-signed apps, and the next build will not install over this one. See README-fa.md to add your own key."
+          fi
+          gradle --no-daemon --stacktrace assembleRelease \
+            -PappVersionName="$VERSION_NAME" -PappVersionCode="$VERSION_CODE"
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Show signing certificate
+        run: |
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          "$apksigner" verify --print-certs app/build/outputs/apk/release/*universal*.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
+
+      - name: Check the APK carries both engines
+        run: |
+          apk=$(ls app/build/outputs/apk/release/*universal*.apk | head -1)
+          unzip -l "$apk" | grep -E 'lib/arm64-v8a/(libarmancore|libgojni)\.so'
+          test "$(unzip -l "$apk" | grep -c 'libarmancore.so')" -ge 3
+
+      - name: Collect APKs
+        run: |
+          mkdir -p dist
+          for f in app/build/outputs/apk/release/*.apk; do
+            abi=$(basename "$f" .apk | sed -e 's/^app-//' -e 's/-release$//')
+            cp "$f" "dist/HadiVPN-${VERSION_NAME}-${abi}.apk"
+          done
+          ls -la dist
+
+      - name: Upload APKs as workflow artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: HadiVPN-${{ env.VERSION_NAME }}
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Attach APKs to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*.apk
+          generate_release_notes: true
+          fail_on_unmatched_files: true

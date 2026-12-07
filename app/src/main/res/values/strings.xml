@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Change the app name here -->
+    <string name="app_name">HaDi VPN</string>
+
+    <string name="btn_connect">اتصال</string>
+    <string name="btn_disconnect">قطع اتصال</string>
+    <string name="btn_cancel">لغو</string>
+    <string name="btn_wait">صبر کنید…</string>
+
+    <string name="status_disconnected">قطع است</string>
+    <string name="status_fetching">در حال دریافت سرورها…</string>
+    <string name="status_starting_engine">در حال آماده‌سازی موتور موزیلا…</string>
+    <string name="status_testing">در حال تست سرعت سرورها…</string>
+    <string name="status_connecting">در حال اتصال…</string>
+    <string name="status_connected">متصل است</string>
+    <string name="status_disconnecting">در حال قطع اتصال…</string>
+    <string name="status_tap_to_connect">برای اتصال لمس کنید</string>
+    <string name="status_protected">ارتباط شما امن است</string>
+
+    <string name="ping_ms">پینگ: %1$d میلی‌ثانیه</string>
+    <string name="ping_unknown">پینگ: نامشخص</string>
+    <string name="ms">%1$d ms</string>
+
+    <string name="err_no_servers">هیچ سروری پیدا نشد. اینترنت یا لینک اشتراک را بررسی کنید.</string>
+    <string name="err_all_failed">به هیچ سروری وصل نشد. کمی بعد دوباره امتحان کنید.</string>
+    <string name="err_vpn_permission">اجازهٔ VPN داده نشد.</string>
+    <string name="err_generic">خطای غیرمنتظره. دوباره امتحان کنید.</string>
+    <string name="err_no_account">هنوز حساب فایرفاکسی اضافه نشده است. اول وارد حساب شوید.</string>
+    <string name="err_arman_missing">موتور موزیلا در این نسخه برای پردازندهٔ گوشی شما موجود نیست.</string>
+    <string name="err_arman_stopped">موتور موزیلا متوقف شد. دوباره امتحان کنید.</string>
+
+    <string name="moz_err_no_network">گوشی به اینترنت وصل نیست.</string>
+    <string name="moz_err_unreachable">سرورهای موزیلا از این شبکه در دسترس نیستند (احتمالاً فیلتر شده). شبکهٔ دیگری را امتحان کنید.</string>
+    <string name="moz_err_inside_vpn">اینترنت این گوشی از قبل از یک VPN دیگر عبور می‌کند. آن را خاموش کنید.</string>
+    <string name="moz_err_refused">سرور موزیلا اتصال را نپذیرفت. مکان دیگری انتخاب کنید.</string>
+    <string name="moz_err_location_refused">این مکان برای حساب شما مجاز نیست. «پیشنهادی» را انتخاب کنید.</string>
+    <string name="moz_err_sign_in">حساب فایرفاکس باید دوباره وارد شود.</string>
+    <string name="moz_err_quota">حجم ماهانهٔ این حساب تمام شده است. حساب دیگری اضافه کنید.</string>
+    <string name="moz_err_not_entitled">موزیلا اجازهٔ استفاده از VPN را به این حساب نمی‌دهد.</string>
+    <string name="moz_err_region">موزیلا درخواست‌ها را از این منطقه رد می‌کند.</string>
+    <string name="moz_err_server">سرویس موزیلا موقتاً خطا داد. کمی بعد امتحان کنید.</string>
+    <string name="moz_err_other">اتصال به موزیلا برقرار نشد.</string>
+
+    <string name="notif_channel">وضعیت VPN</string>
+    <string name="notif_connected">متصل به %1$s</string>
+
+    <!-- Home -->
+    <string name="mode_vless">سرورهای VLESS</string>
+    <string name="mode_mozilla">حساب فایرفاکس</string>
+    <string name="mode_locked_while_on">برای تغییر حالت، اول اتصال را قطع کنید</string>
+    <string name="download">دانلود</string>
+    <string name="upload">آپلود</string>
+    <string name="session_time">مدت اتصال</string>
+    <string name="server">سرور</string>
+    <string name="location">مکان</string>
+    <string name="auto_fastest">خودکار (سریع‌ترین)</string>
+    <string name="moz_recommended">پیشنهادی موزیلا</string>
+    <string name="moz_fastest">سریع‌ترین مکان</string>
+    <string name="mozilla_servers">سرورهای موزیلا</string>
+    <string name="tap_to_choose">برای انتخاب لمس کنید</string>
+    <string name="sign_in_needed_title">وارد حساب فایرفاکس شوید</string>
+    <string name="sign_in_needed_body">با یک حساب رایگان فایرفاکس، ماهانه ۵۰ گیگابایت اینترنت آزاد از سرورهای موزیلا.</string>
+    <string name="sign_in">ورود</string>
+    <string name="quota_of">%1$s از %2$s</string>
+    <string name="quota_unlimited">نامحدود</string>
+    <string name="dismiss">بستن</string>
+
+    <!-- Server sheet -->
+    <string name="choose_server">انتخاب سرور</string>
+    <string name="choose_location">انتخاب مکان</string>
+    <string name="search">جستجو…</string>
+    <string name="test_ping">تست پینگ</string>
+    <string name="testing">در حال تست…</string>
+    <string name="ping_failed">ناموفق</string>
+    <string name="ping_untested">—</string>
+    <string name="ping_needs_connection">تست پینگ مکان‌ها از داخل تونل انجام می‌شود؛ اول وصل شوید.</string>
+    <string name="no_servers_yet">هنوز سروری نیست. در تنظیمات لینک اشتراک یا لینک vless وارد کنید.</string>
+    <string name="refresh_list">به‌روزرسانی لیست</string>
+
+    <!-- Onboarding -->
+    <string name="ob1_title">به هادی VPN خوش آمدید</string>
+    <string name="ob1_body">یک لمس تا اینترنت آزاد و امن. هادی سریع‌ترین مسیر را خودش پیدا می‌کند.</string>
+    <string name="ob2_title">دو موتور، یک دکمه</string>
+    <string name="ob2_body">سرورهای VLESS خودتان، یا سرورهای موزیلا با حساب رایگان فایرفاکس (به لطف موتور آرمان VPN).</string>
+    <string name="ob3_title">چطور می‌خواهید وصل شوید؟</string>
+    <string name="ob3_body">بعداً هم از صفحهٔ اصلی می‌توانید عوض کنید.</string>
+    <string name="ob_choose_mozilla">با حساب فایرفاکس (رایگان)</string>
+    <string name="ob_choose_vless">با سرورهای VLESS / لینک اشتراک</string>
+    <string name="next">بعدی</string>
+    <string name="skip">رد شدن</string>
+
+    <!-- Sign in -->
+    <string name="si_title">ورود به حساب فایرفاکس</string>
+    <string name="si_subtitle">رمز شما فقط روی همین گوشی، رمزنگاری‌شده، نگه داشته می‌شود و مستقیماً به موزیلا فرستاده می‌شود.</string>
+    <string name="si_email">ایمیل</string>
+    <string name="si_password">رمز عبور</string>
+    <string name="si_create">حساب فایرفاکس ندارید؟ رایگان بسازید</string>
+    <string name="si_browser">ورود از طریق صفحهٔ خود موزیلا</string>
+    <string name="si_working">در حال ورود…</string>
+    <string name="si_email_code">کد تأیید به ایمیل شما فرستاده شد. آن را وارد کنید.</string>
+    <string name="si_totp">کد برنامهٔ احراز هویت دومرحله‌ای را وارد کنید.</string>
+    <string name="si_unblock">موزیلا این ورود را غیرعادی دانست. کدی که به ایمیلتان آمده را وارد کنید.</string>
+    <string name="si_captcha">حروف داخل تصویر را وارد کنید.</string>
+    <string name="si_email_link">لینک تأییدی که به ایمیلتان آمده را باز کنید، سپس دکمهٔ زیر را بزنید.</string>
+    <string name="si_opened_link">لینک را باز کردم</string>
+    <string name="si_code">کد</string>
+    <string name="si_submit">تأیید</string>
+    <string name="si_done">حساب اضافه شد! 🎉</string>
+    <string name="si_failed">ورود ناموفق بود.</string>
+    <string name="si_try_again">دوباره امتحان کنید</string>
+    <string name="si_err_no_account">حسابی با این ایمیل نیست.</string>
+    <string name="si_err_wrong_password">رمز عبور اشتباه است.</string>
+    <string name="si_err_no_password">این حساب با گوگل/اپل ساخته شده و رمز ندارد. از «ورود از طریق صفحهٔ خود موزیلا» استفاده کنید.</string>
+    <string name="si_err_too_many">تلاش‌ها زیاد شد. کمی بعد امتحان کنید.</string>
+    <string name="si_err_wrong_code">کد اشتباه یا منقضی است.</string>
+    <string name="si_err_too_many_codes">کد اشتباه بیش از حد وارد شد.</string>
+    <string name="si_err_timed_out">زمان ورود تمام شد.</string>
+    <string name="si_err_network">به موزیلا نرسیدیم. اینترنت را بررسی کنید.</string>
+    <string name="si_err_blocked">بررسی ضدربات موزیلا این ورود را رد کرد. «ورود از طریق صفحهٔ خود موزیلا» را امتحان کنید.</string>
+    <string name="si_browser_title">ورود در صفحهٔ موزیلا</string>
+    <string name="si_browser_hint">پس از ورود و وارد کردن کد، این صفحه خودش بسته می‌شود.</string>
+    <string name="si_engine_starting">در حال آماده‌سازی موتور موزیلا…</string>
+
+    <!-- Settings -->
+    <string name="settings">تنظیمات</string>
+    <string name="appearance">ظاهر</string>
+    <string name="theme_system">سیستم</string>
+    <string name="theme_light">روشن</string>
+    <string name="theme_dark">تیره</string>
+    <string name="vless_section">سرورهای VLESS</string>
+    <string name="sub_url">لینک اشتراک (Subscription)</string>
+    <string name="save">ذخیره</string>
+    <string name="saved">ذخیره شد</string>
+    <string name="import_clipboard">افزودن vless از کلیپ‌بورد</string>
+    <string name="imported_n">%1$d سرور اضافه شد</string>
+    <string name="imported_none">لینک vless معتبری در کلیپ‌بورد نبود</string>
+    <string name="paste_links">لینک‌های vless:// را اینجا بچسبانید</string>
+    <string name="add">افزودن</string>
+    <string name="my_servers">سرورهای دستی (%1$d)</string>
+    <string name="clear_all">حذف همه</string>
+    <string name="servers_updated">%1$d سرور دریافت شد</string>
+    <string name="accounts_section">حساب‌های فایرفاکس</string>
+    <string name="add_account">افزودن حساب</string>
+    <string name="remove">حذف</string>
+    <string name="refresh_quota">به‌روزرسانی حجم</string>
+    <string name="active">فعال</string>
+    <string name="acc_ready">آماده</string>
+    <string name="acc_needs_signin">نیاز به ورود دوباره</string>
+    <string name="acc_waiting">منتظر تمدید حجم</string>
+    <string name="no_accounts">هنوز حسابی اضافه نشده</string>
+    <string name="routing_section">مسیریابی و ضدفیلتر</string>
+    <string name="bypass_iran">سایت‌های ایرانی مستقیم</string>
+    <string name="bypass_iran_hint">سایت‌ها و آی‌پی‌های ایران بدون VPN باز می‌شوند</string>
+    <string name="fragment">Fragment در TLS</string>
+    <string name="fragment_hint">برای عبور از فیلترینگ در حالت VLESS</string>
+    <string name="about">درباره</string>
+    <string name="version">نسخه %1$s</string>
+    <string name="credits">موتور حالت «حساب فایرفاکس» از پروژهٔ متن‌باز Arman VPN (github.com/armanlife/arman-vpn-client) با مجوز GPL-3.0 است. هستهٔ VLESS: Xray-core (MPL-2.0) از طریق AndroidLibXrayLite. فونت: وزیرمتن (OFL). این برنامه وابسته به موزیلا نیست.</string>
+    <string name="license">مجوز: GNU GPL نسخهٔ ۳ — کد منبع همراه برنامه منتشر می‌شود.</string>
+    <string name="open_source">کد منبع Arman VPN</string>
+    <string name="change_mode_first">اول اتصال را قطع کنید</string>
+</resources>
