@@ -1,28 +1,34 @@
 # Fast VPN
 
-Android VPN client by hadidevelop.
+A free VPN for Android with two modes:
 
-Two modes:
+- **Firefox account**: Mozilla's VPN servers with a free Firefox account (50 GB a month).
+- **WARP**: Cloudflare WARP over WireGuard, no account needed. A WARP+ key is optional.
 
-- **VLESS** — Xray (libv2ray.aar) with a subscription URL or pasted `vless://` links.
-- **Firefox account** — Mozilla VPN servers with a free Firefox account, through the Go core in `core/`.
+Persian (RTL) and English, Android 7.0+ (API 24). Kill switch, automatic
+reconnect, connect on boot, Quick Settings tile, Iranian sites directly, split
+tunnel by app, and sharing the VPN with other devices over Wi-Fi or hotspot
+(HTTP and SOCKS5 on one port, optional login).
 
-Android 7.0+ (API 24), arm64-v8a / armeabi-v7a / x86 / x86_64.
+## Layout
+
+- `app/` the Android app (Kotlin, Jetpack Compose).
+- `core/` the Go core, run by the app as `libfastcore.so`. See `core/doc/MOBILE.md`.
+- `scripts/build-core.sh` builds the core for each ABI with the NDK.
 
 ## Build
 
 ```sh
-ANDROID_NDK_HOME=/path/to/ndk scripts/build-core.sh   # -> app/src/main/jniLibs/<abi>/libfastcore.so
-curl -L -o app/libs/libv2ray.aar https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.2/libv2ray.aar
-gradle assembleRelease
+ANDROID_NDK_HOME=/path/to/ndk scripts/build-core.sh armeabi-v7a arm64-v8a x86_64
+FASTVPN_KEYSTORE_FILE=release.jks FASTVPN_KEYSTORE_PASSWORD=... gradle assembleRelease
 ```
 
-Release signing reads `FASTVPN_KEYSTORE_FILE`, `FASTVPN_KEYSTORE_PASSWORD`, `FASTVPN_KEY_ALIAS` and
-`FASTVPN_KEY_PASSWORD`; without them the debug key is used. CI does the same from repository secrets
-(`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`).
-
-The default subscription URL is in `app/src/main/java/com/fastvpn/app/Config.kt`.
+Release builds need the signing key; there is no debug-key fallback.
+`FASTVPN_KEY_ALIAS` (default `fastvpn`) and `FASTVPN_KEY_PASSWORD` (default: the
+store password) are optional. CI reads them from the repository secrets
+`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`, and a
+`v*` tag publishes a release with the APKs and the source.
 
 ## License
 
-GPL-3.0, see `LICENSE` and `NOTICE.md`.
+GPL-3.0. See `LICENSE` and `NOTICE.md`.
