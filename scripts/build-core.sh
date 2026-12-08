@@ -35,11 +35,12 @@ for abi in "${abis[@]}"; do
   echo "== $abi"
   (
     cd "$core"
-    # 16 KB pages (Android 15+).
+    # 16 KB pages (Android 15+). -checklinkname=0: pion's wlynxg/anet (Snowflake)
+    # reaches into net's interface code on Android by linkname.
     CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
     CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM="$goarm" CC="$cc" \
       go build -trimpath -buildvcs=false -tags with_gvisor \
-        -ldflags "-s -w -X github.com/armanlife/arman-vpn-client/core/internal/version.Current=$version" \
+        -ldflags "-s -w -checklinkname=0 -X github.com/armanlife/arman-vpn-client/core/internal/version.Current=$version" \
         -o "$out/$abi/libfastcore.so" ./cmd/fastvpn-core
   )
   ls -la "$out/$abi/libfastcore.so"
