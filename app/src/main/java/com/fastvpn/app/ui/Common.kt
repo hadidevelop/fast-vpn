@@ -46,7 +46,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -271,8 +270,13 @@ fun GlassSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, enabled
 
 @Composable
 fun SwitchRow(@DrawableRes icon: Int?, title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row2(icon, title, subtitle, onClick = { if (enabled) onChange(!checked) }) {
-        GlassSwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    val haptics = LocalHapticFeedback.current
+    val change: (Boolean) -> Unit = { on ->
+        if (on) Haptics.toggleOn(haptics) else Haptics.toggleOff(haptics)
+        onChange(on)
+    }
+    Row2(icon, title, subtitle, onClick = { if (enabled) change(!checked) }) {
+        GlassSwitch(checked = checked, onCheckedChange = change, enabled = enabled)
     }
 }
 
@@ -308,7 +312,7 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Un
                     .clip(RoundedCornerShape(50))
                     .background(Brush.linearGradient(listOf(Brand.Violet, Brand.Cyan)), alpha = glow)
                     .clickable(role = Role.RadioButton) {
-                        if (!on) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (!on) Haptics.tick(haptics)
                         onSelect(value)
                     }
                     .padding(vertical = 10.dp, horizontal = 6.dp),

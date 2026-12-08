@@ -40,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -60,6 +59,7 @@ import com.fastvpn.app.ui.FastTheme
 import com.fastvpn.app.ui.LocalEffects
 import com.fastvpn.app.ui.HomeScreen
 import com.fastvpn.app.ui.MainViewModel
+import com.fastvpn.app.ui.Motion
 import com.fastvpn.app.ui.OnboardingScreen
 import com.fastvpn.app.ui.ServersScreen
 import com.fastvpn.app.ui.SettingsScreen
@@ -203,21 +203,31 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
 
     BackHandler(enabled = screen != Screen.HOME && screen != Screen.ONBOARDING) { back() }
 
+    val effects = LocalEffects.current
     AnimatedContent(
         targetState = screen,
         transitionSpec = {
-            if (initialState == Screen.ONBOARDING) {
+            if (!effects.motion) {
+                fadeIn(tween(120)) togetherWith fadeOut(tween(90)) using null
+            } else if (initialState == Screen.ONBOARDING) {
                 (fadeIn(tween(320, delayMillis = 90)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow), initialScale = 0.92f)) togetherWith
-                    fadeOut(tween(90))
+                    fadeOut(tween(90)) using null
             } else {
-                // Forward slides in from the end side; slideInHorizontally works in
-                // absolute pixels, so mirror it for RTL.
+                // An iOS push: the deeper page slides in over the one it
+                // covers, which drifts a quarter back and dims; going back
+                // reverses it, the leaving page on top. slideInHorizontally
+                // works in absolute pixels, so it is mirrored for RTL.
                 val forward = targetState.depth >= initialState.depth
-                val rtl = layoutDirection == LayoutDirection.Rtl
-                val sign = (if (forward) 1 else -1) * (if (rtl) -1 else 1)
-                val move = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset(1, 1))
-                (slideInHorizontally(move) { sign * it / 4 } + fadeIn(tween(220, delayMillis = 60))) togetherWith
-                    (slideOutHorizontally(move) { -sign * it / 4 } + fadeOut(tween(120)))
+                val dir = if (layoutDirection == LayoutDirection.Rtl) -1 else 1
+                val push = Motion.push
+                if (forward) {
+                    (slideInHorizontally(push) { dir * it } + fadeIn(tween(160), initialAlpha = 0.6f)) togetherWith
+                        (slideOutHorizontally(push) { -dir * it / 4 } + fadeOut(tween(300), targetAlpha = 0.35f)) using null
+                } else {
+                    ((slideInHorizontally(push) { -dir * it / 4 } + fadeIn(tween(300), initialAlpha = 0.35f)) togetherWith
+                        (slideOutHorizontally(push) { dir * it } + fadeOut(tween(220, delayMillis = 120), targetAlpha = 0.6f)) using null)
+                        .apply { targetContentZIndex = -1f }
+                }
             }
         },
         label = "screens",

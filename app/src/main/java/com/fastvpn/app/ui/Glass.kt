@@ -24,13 +24,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -64,7 +72,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -189,42 +196,112 @@ private fun pressScale(interaction: MutableInteractionSource): Float {
     return s
 }
 
+data class TabItem(@DrawableRes val icon: Int, val label: String)
+
 // A capsule that floats over the bottom of the screen, like the iOS tab bar.
+// A liquid indicator springs to the chosen tab (the one tapped, or
+// [selected]): its edges move with different springs, so it stretches on
+// the way and settles. It is drawn behind the tabs from animated values read
+// in the draw phase; the tabs never recompose for it. [selected] -1 hides it.
 @Composable
-fun GlassTabBar(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun GlassTabBar(items: List<TabItem>, selected: Int, onClick: (Int) -> Unit, modifier: Modifier = Modifier) {
     val dark = LocalExtra.current.dark
+    val effects = LocalEffects.current
+    val haptics = LocalHapticFeedback.current
+    val tint = MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.26f else 0.16f)
+    // Where each tab is, in the bar's content.
+    val bounds = remember(items.size) { mutableStateListOf<Pair<Float, Float>>().apply { repeat(items.size) { add(0f to 0f) } } }
+    var active by remember { mutableIntStateOf(selected) }
+    LaunchedEffect(selected) { active = selected }
+    val left = remember { Animatable(0f) }
+    val right = remember { Animatable(0f) }
+    val shown = remember { Animatable(0f) }
+    val placed = bounds.any { it.second > 0f }
+    LaunchedEffect(active, placed) {
+        val b = bounds.getOrNull(active)
+        if (b == null || b.second <= 0f) {
+            shown.animateTo(0f, tween(180))
+            return@LaunchedEffect
+        }
+        val (x, w) = b
+        if (!effects.motion || shown.value < 0.01f) {
+            left.snapTo(x)
+            right.snapTo(x + w)
+            if (effects.motion) shown.animateTo(1f, tween(200)) else shown.snapTo(1f)
+            return@LaunchedEffect
+        }
+        // The leading edge is quicker than the trailing one.
+        val forward = x > left.value
+        val fast = spring<Float>(dampingRatio = 0.7f, stiffness = 700f)
+        val slow = spring<Float>(dampingRatio = 0.8f, stiffness = 260f)
+        launch { left.animateTo(x, if (forward) slow else fast) }
+        launch { right.animateTo(x + w, if (forward) fast else slow) }
+        launch { shown.animateTo(1f, tween(150)) }
+    }
     Row(
         modifier
             .navigationBarsPadding()
             .padding(bottom = 14.dp)
             .glass(RoundedCornerShape(50), dark, strong = true)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .drawBehind {
+                val a = shown.value
+                if (a > 0.01f) {
+                    val l = left.value
+                    val r = right.value
+                    drawRoundRect(
+                        tint.copy(alpha = tint.alpha * a),
+                        topLeft = Offset(l, 0f),
+                        size = Size((r - l).coerceAtLeast(0f), size.height),
+                        cornerRadius = CornerRadius(size.height / 2f),
+                    )
+                }
+            },
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
-    ) { content() }
+    ) {
+        items.forEachIndexed { i, item ->
+            GlassTab(
+                item.icon, item.label, selected = i == active,
+                modifier = Modifier.onPlaced { c ->
+                    val x = c.positionInParent().x
+                    val w = c.size.width.toFloat()
+                    if (bounds.getOrNull(i) != (x to w) && i < bounds.size) bounds[i] = x to w
+                },
+            ) {
+                Haptics.tick(haptics)
+                active = i
+                onClick(i)
+            }
+        }
+    }
 }
 
 @Composable
-fun GlassTab(@DrawableRes icon: Int, label: String, selected: Boolean = false, onClick: () -> Unit) {
-    val haptics = LocalHapticFeedback.current
+private fun GlassTab(@DrawableRes icon: Int, label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction)
-    val bg by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent, tween(250), label = "tab",
+    val fg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, tween(250), label = "tabFg",
     )
+    // The icon hops a little when its tab is chosen.
+    val hop by animateFloatAsState(if (selected) 1f else 0f, Motion.pop, label = "hop")
     Column(
-        Modifier
+        modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(50))
-            .background(bg)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Tab) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
+            .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Sym(icon, description = label, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, size = 22.dp)
+        Box(
+            Modifier.graphicsLayer {
+                translationY = -2.dp.toPx() * hop
+                val s = 1f + 0.08f * hop
+                scaleX = s
+                scaleY = s
+            },
+        ) { Sym(icon, description = label, tint = fg, size = 22.dp) }
         Spacer(Modifier.height(2.dp))
         Text(
             label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
@@ -272,16 +349,26 @@ fun GlassCircleButton(@DrawableRes icon: Int, description: String, onClick: () -
     ) { Sym(icon, description = description, size = 22.dp) }
 }
 
-// An iOS-style sheet that slides up from the bottom over a dimmed backdrop.
+// An iOS-style sheet that springs up from the bottom over a dimmed backdrop.
+// Drag it down to close it: it follows the finger (with resistance when
+// pulled up), the backdrop lightens with it, and a release springs it back
+// or lets it go. The offset is a layer translation: dragging re-lays out
+// nothing.
 @Composable
 fun GlassSheet(visible: Boolean, title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val dark = LocalExtra.current.dark
+    val effects = LocalEffects.current
     BackHandler(enabled = visible, onBack = onDismiss)
+    val drag = remember { Animatable(0f) }
+    var height by remember { mutableFloatStateOf(1f) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(visible) { if (visible) drag.snapTo(0f) }
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(visible, enter = fadeIn(tween(220)), exit = fadeOut(tween(200))) {
             Box(
                 Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = 1f - (drag.value / height).coerceIn(0f, 1f) }
                     .background(Color.Black.copy(alpha = if (dark) 0.5f else 0.28f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
             )
@@ -289,27 +376,30 @@ fun GlassSheet(visible: Boolean, title: String, onDismiss: () -> Unit, content: 
         AnimatedVisibility(
             visible,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
-            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(220)),
+            enter = if (effects.motion) {
+                slideInVertically(spring(dampingRatio = 0.78f, stiffness = 380f, visibilityThreshold = IntOffset(1, 1))) { it } + fadeIn(tween(160))
+            } else {
+                fadeIn(tween(120))
+            },
+            exit = if (effects.motion) slideOutVertically(tween(220)) { it } + fadeOut(tween(220)) else fadeOut(tween(100)),
         ) {
-            // Drag the sheet down to close it, like iOS.
-            val drag = remember { Animatable(0f) }
-            val scope = rememberCoroutineScope()
-            LaunchedEffect(Unit) { drag.snapTo(0f) }
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .offset { IntOffset(0, drag.value.roundToInt()) }
+                    .onSizeChanged { height = it.height.toFloat().coerceAtLeast(1f) }
+                    .graphicsLayer { translationY = drag.value }
                     .draggable(
                         orientation = Orientation.Vertical,
                         state = rememberDraggableState { delta ->
-                            scope.launch { drag.snapTo((drag.value + delta).coerceAtLeast(0f)) }
+                            // Pulled up, it resists; pulled down, it follows.
+                            val d = if (drag.value + delta < 0f) delta * 0.3f else delta
+                            scope.launch { drag.snapTo((drag.value + d).coerceAtLeast(-48f)) }
                         },
                         onDragStopped = { velocity ->
-                            if (drag.value > 160f || velocity > 1400f) {
+                            if (drag.value > height * 0.28f || velocity > 1400f) {
                                 onDismiss()
                             } else {
-                                scope.launch { drag.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium)) }
+                                scope.launch { drag.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium), initialVelocity = velocity) }
                             }
                         },
                     )
@@ -345,24 +435,25 @@ fun <T> GlassTiles(options: List<Pair<T, String>>, selected: T, columns: Int = 3
                     val interaction = remember { MutableInteractionSource() }
                     val scale = pressScale(interaction)
                     val shape = RoundedCornerShape(22.dp)
+                    // The brand gradient fades in under the chosen tile.
+                    val glow by animateFloatAsState(if (on) 1f else 0f, Motion.settle, label = "tile")
+                    val fg by animateColorAsState(if (on) Color.White else MaterialTheme.colorScheme.onSurface, tween(220), label = "tileFg")
                     Box(
                         Modifier
                             .weight(1f)
                             .height(64.dp)
                             .graphicsLayer { scaleX = scale; scaleY = scale }
-                            .then(
-                                if (on) Modifier.clip(shape).background(Brush.linearGradient(listOf(Brand.Violet, Brand.Cyan)))
-                                else Modifier.glass(shape, dark),
-                            )
+                            .glass(shape, dark)
+                            .background(Brush.linearGradient(listOf(Brand.Violet, Brand.Cyan)), alpha = glow)
                             .clickable(interactionSource = interaction, indication = null, role = Role.RadioButton) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (on) Haptics.press(haptics) else Haptics.tick(haptics)
                                 onSelect(value)
                             },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = if (on) Color.White else MaterialTheme.colorScheme.onSurface,
+                            color = fg,
                             modifier = Modifier.padding(horizontal = 6.dp),
                         )
                     }

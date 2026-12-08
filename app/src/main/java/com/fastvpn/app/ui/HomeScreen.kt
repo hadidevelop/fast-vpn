@@ -38,6 +38,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,13 +73,19 @@ fun HomeScreen(
     val context = LocalContext.current
     val extra = LocalExtra.current
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val vpn by vm.vpn.collectAsStateWithLifecycle()
+    val vpnState = vm.vpn.collectAsStateWithLifecycle()
+    // Everything but the figures that change every second: those are read
+    // by Stats alone, so Home does not recompose with each of them.
+    val vpn by remember { derivedStateOf { vpnState.value.copy(pingMs = 0, downSpeed = 0, upSpeed = 0, downTotal = 0, upTotal = 0) } }
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val accountsLoaded by vm.accountsLoaded.collectAsStateWithLifecycle()
     val locations by vm.locations.collectAsStateWithLifecycle()
     val coreError by vm.coreError.collectAsStateWithLifecycle()
     val strictDns by vm.privateDnsStrict.collectAsStateWithLifecycle()
-    val core by vm.core.collectAsStateWithLifecycle()
+    val coreState = vm.core.collectAsStateWithLifecycle()
+    // Of the core's status (asked every 2 s) Home shows only these.
+    val autoStep by remember { derivedStateOf { coreState.value?.step.orEmpty() } }
+    val warpPlus by remember { derivedStateOf { coreState.value?.warpPlus == true } }
     val avail by vm.modesState.available.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshModes() }
 
@@ -86,13 +94,14 @@ fun HomeScreen(
     val firefox = settings.mode == ConnectionMode.FIREFOX
     val phase = when (vpn.status) {
         Status.CONNECTED -> ButtonPhase.ON
-        Status.DISCONNECTED -> ButtonPhase.OFF
+        Status.DISCONNECTED -> if (vpn.errorRes != 0) ButtonPhase.ERROR else ButtonPhase.OFF
         else -> ButtonPhase.BUSY
     }
     val accent = when (phase) {
         ButtonPhase.ON -> Brand.Teal
         ButtonPhase.BUSY -> Brand.Amber
         ButtonPhase.OFF -> Brand.VioletDeep
+        ButtonPhase.ERROR -> Brand.Coral
     }
 
     // Every way to connect, in one list; one missing from this build is left out.
@@ -176,8 +185,8 @@ fun HomeScreen(
             val (code, label) = when {
                 live -> vpn.serverCode to vpn.server
                 settings.mode == ConnectionMode.AUTO -> "warp" to (
-                    if (vpn.status == Status.CONNECTING && core?.step?.isNotEmpty() == true) {
-                        stringResource(R.string.auto_trying, stepName(core?.step.orEmpty()))
+                    if (vpn.status == Status.CONNECTING && autoStep.isNotEmpty()) {
+                        stringResource(R.string.auto_trying, stepName(autoStep))
                     } else {
                         stringResource(R.string.auto_hint_short)
                     }
@@ -228,7 +237,14 @@ fun HomeScreen(
                             ),
                             style = MaterialTheme.typography.labelMedium, color = extra.muted,
                         )
-                        Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        AnimatedContent(
+                            label,
+                            transitionSpec = {
+                                (slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 2 } + fadeIn(tween(220))) togetherWith
+                                    (slideOutVertically(tween(160)) { -it / 2 } + fadeOut(tween(120)))
+                            },
+                            label = "location",
+                        ) { l -> Text(l, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                     Sym(Ic.chevron, tint = extra.muted, size = 20.dp)
                 }
@@ -239,9 +255,9 @@ fun HomeScreen(
                 vpn.status == Status.CONNECTED,
                 enter = slideInVertically(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow)) { it / 3 } + fadeIn(),
                 exit = slideOutVertically { it / 3 } + fadeOut(),
-            ) { Stats(vpn) }
+            ) { Stats(vpnState) }
 
-            if (!firefox && core?.warpPlus == true) {
+            if (!firefox && warpPlus) {
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.warp_plus), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
             }
@@ -252,11 +268,22 @@ fun HomeScreen(
         FadeEdge()
 
         // The actions live where the thumb is: a floating glass bar.
-        GlassTabBar(Modifier.align(Alignment.BottomCenter)) {
-            GlassTab(Ic.bolt, stringResource(R.string.mode_title), selected = modesOpen) { modesOpen = true }
-            GlassTab(Ic.servers, stringResource(R.string.servers), onClick = onServers)
-            GlassTab(Ic.settings, stringResource(R.string.settings), onClick = onSettings)
-        }
+        val tabs = listOf(
+            TabItem(Ic.bolt, stringResource(R.string.mode_title)),
+            TabItem(Ic.servers, stringResource(R.string.servers)),
+            TabItem(Ic.settings, stringResource(R.string.settings)),
+        )
+        GlassTabBar(
+            tabs, selected = if (modesOpen) 0 else -1,
+            onClick = { i ->
+                when (i) {
+                    0 -> modesOpen = true
+                    1 -> onServers()
+                    else -> onSettings()
+                }
+            },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
 
         GlassSheet(visible = modesOpen, title = stringResource(R.string.mode_title), onDismiss = { modesOpen = false }) {
             GlassTiles(options = modes, selected = settings.mode) {
@@ -299,15 +326,18 @@ private fun StatusLine(vpn: UiState) {
                 delay(1_000)
             }
         }
-        Text(
+        RollingText(
             Format.duration(now - vpn.connectedSince), style = MaterialTheme.typography.bodyMedium,
             color = LocalExtra.current.muted,
         )
     }
 }
 
+// The live figures: they change every second, and only this recomposes
+// for them; each number rolls to its new value.
 @Composable
-private fun Stats(vpn: UiState) {
+private fun Stats(state: State<UiState>) {
+    val vpn = state.value
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Stat(Ic.down, stringResource(R.string.download), Format.speed(vpn.downSpeed), Format.bytes(vpn.downTotal), MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
         Stat(Ic.up, stringResource(R.string.upload), Format.speed(vpn.upSpeed), Format.bytes(vpn.upTotal), MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
@@ -329,9 +359,9 @@ private fun Stat(@DrawableRes icon: Int, title: String, value: String, total: St
                 Text(title, style = MaterialTheme.typography.labelMedium, color = LocalExtra.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(4.dp))
-            Text(value, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            RollingText(value, style = MaterialTheme.typography.titleSmall)
             if (total.isNotEmpty()) {
-                Text(total, style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted, maxLines = 1)
+                RollingText(total, style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted)
             }
         }
     }

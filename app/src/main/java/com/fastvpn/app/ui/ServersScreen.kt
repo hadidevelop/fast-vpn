@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,6 +124,7 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
     val pinging by vm.pinging.collectAsStateWithLifecycle()
     val testing by vm.testing.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
+    val appear = rememberAppearState()
 
     if (loaded && accounts.isEmpty()) {
         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -177,15 +179,16 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
             ) { vm.pingLocations(pick = true) }
             Spacer(Modifier.height(8.dp))
         }
-        items(shown, key = { it.code }) { loc ->
-            ServerRow(
-                lead = { Flag(loc.code, size = 30.dp) },
-                title = Countries.label(context, loc.code, loc.city, loc.name),
-                ping = loc.ping,
-                selected = selected.equals(loc.code, ignoreCase = true),
-                testing = pinging && loc.code.uppercase() in testing,
-                modifier = Modifier.animateItem(),
-            ) { vm.pickLocation(loc.code, loc.name) }
+        itemsIndexed(shown, key = { _, it -> it.code }) { i, loc ->
+            Appear(appear, loc.code, i, Modifier.animateItem()) {
+                ServerRow(
+                    lead = { Flag(loc.code, size = 30.dp) },
+                    title = Countries.label(context, loc.code, loc.city, loc.name),
+                    ping = loc.ping,
+                    selected = selected.equals(loc.code, ignoreCase = true),
+                    testing = pinging && loc.code.uppercase() in testing,
+                ) { vm.pickLocation(loc.code, loc.name) }
+            }
         }
     }
 }
@@ -193,16 +196,19 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
 @Composable
 private fun MasqueList(vm: MainViewModel, selected: String) {
     val names = (Config.MASQUE_SNIS + selected).distinct()
+    val appear = rememberAppearState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         item {
             Text(stringResource(R.string.masque_sni_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
             Spacer(Modifier.height(8.dp))
         }
-        items(names, key = { it }) { name ->
-            ServerRow(
-                lead = { Sym(Ic.bolt, tint = Brand.Amber, size = 28.dp) },
-                title = name, ping = 0, selected = selected == name, ltr = true,
-            ) { vm.setMasqueSni(name) }
+        itemsIndexed(names, key = { _, it -> it }) { i, name ->
+            Appear(appear, name, i) {
+                ServerRow(
+                    lead = { Sym(Ic.bolt, tint = Brand.Amber, size = 28.dp) },
+                    title = name, ping = 0, selected = selected == name, ltr = true,
+                ) { vm.setMasqueSni(name) }
+            }
         }
     }
 }
@@ -212,6 +218,7 @@ private fun WarpList(vm: MainViewModel, selected: String) {
     val all by vm.warpEndpoints.collectAsStateWithLifecycle()
     // Keys must be unique; a scan could name one gateway twice.
     val endpoints = remember(all) { all.distinctBy { it.endpoint } }
+    val appear = rememberAppearState()
     val scanning by vm.scanning.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         item {
@@ -230,11 +237,13 @@ private fun WarpList(vm: MainViewModel, selected: String) {
             }
             Spacer(Modifier.height(8.dp))
         }
-        items(endpoints, key = { it.endpoint }) { ep ->
-            ServerRow(
-                lead = { Sym(Ic.servers, tint = MaterialTheme.colorScheme.secondary, size = 26.dp) },
-                title = ep.endpoint, ping = ep.ping, selected = selected == ep.endpoint, ltr = true,
-            ) { vm.pickWarpEndpoint(ep.endpoint) }
+        itemsIndexed(endpoints, key = { _, it -> it.endpoint }) { i, ep ->
+            Appear(appear, ep.endpoint, i, Modifier.animateItem()) {
+                ServerRow(
+                    lead = { Sym(Ic.servers, tint = MaterialTheme.colorScheme.secondary, size = 26.dp) },
+                    title = ep.endpoint, ping = ep.ping, selected = selected == ep.endpoint, ltr = true,
+                ) { vm.pickWarpEndpoint(ep.endpoint) }
+            }
         }
     }
 }
@@ -252,6 +261,7 @@ private fun ServerRow(
     onClick: () -> Unit,
 ) {
     val dark = LocalExtra.current.dark
+    val haptics = LocalHapticFeedback.current
     val bg by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else Color.Transparent,
         spring(stiffness = Spring.StiffnessMediumLow), label = "rowBg",
@@ -264,7 +274,10 @@ private fun ServerRow(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .glass(RoundedCornerShape(22.dp), dark)
             .background(bg)
-            .clickable(onClick = onClick)
+            .clickable {
+                Haptics.tick(haptics)
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -288,11 +301,20 @@ private fun ServerRow(
         } else {
             PingText(ping)
         }
-        if (selected) {
-            Spacer(Modifier.width(8.dp))
-            Sym(Ic.checkCircle, tint = MaterialTheme.colorScheme.primary, size = 22.dp)
-        } else {
-            Spacer(Modifier.width(30.dp))
+        // The check pops in on the chosen row.
+        val check by animateFloatAsState(if (selected) 1f else 0f, Motion.pop, label = "check")
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier
+                .size(22.dp)
+                .graphicsLayer {
+                    val c = check.coerceAtLeast(0f)
+                    alpha = c.coerceAtMost(1f)
+                    scaleX = 0.4f + 0.6f * c
+                    scaleY = 0.4f + 0.6f * c
+                },
+        ) {
+            if (check > 0.01f) Sym(Ic.checkCircle, tint = MaterialTheme.colorScheme.primary, size = 22.dp)
         }
     }
 }
