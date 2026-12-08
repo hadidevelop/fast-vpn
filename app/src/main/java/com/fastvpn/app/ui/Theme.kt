@@ -103,6 +103,9 @@ private val LightScheme = lightColorScheme(
     onErrorContainer = Color(0xFF5C0F1A),
 )
 
+// Built once: FastTheme recomposes with every settings change.
+private val AppTypography by lazy { typography() }
+
 private fun typography(): Typography {
     val base = Typography()
     fun TextStyle.v() = copy(fontFamily = Vazirmatn)
@@ -157,7 +160,7 @@ fun FastTheme(mode: ThemeMode, amoled: Boolean = false, content: @Composable () 
             dark -> DarkScheme
             else -> LightScheme
         },
-        typography = typography(),
+        typography = AppTypography,
         shapes = Shapes(
             small = RoundedCornerShape(12.dp),
             medium = RoundedCornerShape(18.dp),

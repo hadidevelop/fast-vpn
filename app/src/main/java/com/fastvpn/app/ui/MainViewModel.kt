@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -102,16 +103,27 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val engineAvailable: Boolean = EngineCore.isAvailable(app)
     private var holding = false
 
+    // Whether the app is on screen (MainActivity's onStart/onStop): the
+    // status below is only asked for while someone can see it.
+    private val visible = MutableStateFlow(true)
+
+    fun setVisible(on: Boolean) {
+        visible.value = on
+    }
+
     init {
         startCore()
         refreshSystem()
-        // Status for sharing and WARP+; cheap, it is on loopback.
+        // Status for sharing, Auto's step and WARP+; cheap, it is on
+        // loopback, but not worth waking the phone for while the app is in
+        // the background.
         viewModelScope.launch {
             while (isActive) {
+                visible.first { it }
                 if (_coreReady.value) {
-                    runCatching { EngineCore.mobileStatus() }.onSuccess { _core.value = it }
+                    runCatching { EngineCore.mobileStatus() }.onSuccess { if (it != _core.value) _core.value = it }
                 }
-                delay(2_000)
+                delay(STATUS_POLL_MS)
             }
         }
     }
@@ -126,9 +138,16 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         _messages.tryEmit(e.message?.takeIf { it.isNotBlank() } ?: app.getString(R.string.err_generic))
     }
 
+    // Reads the network interfaces and the private DNS setting: binder calls
+    // and a walk of every interface, so off the main thread.
     fun refreshSystem() {
-        _privateDnsStrict.value = NetUtil.privateDnsStrict(app)
-        _shareAddresses.value = NetUtil.shareAddresses()
+        viewModelScope.launch {
+            val (strict, addresses) = withContext(Dispatchers.IO) {
+                NetUtil.privateDnsStrict(app) to NetUtil.shareAddresses()
+            }
+            _privateDnsStrict.value = strict
+            _shareAddresses.value = addresses
+        }
     }
 
     fun startCore() {
@@ -383,19 +402,21 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun setShare(on: Boolean, port: Int, user: String, pass: String) {
         if (_shareBusy.value) return
         AppSettings.setShare(port, user, pass)
-        refreshSystem()
-        val addresses = _shareAddresses.value
-        if (on && addresses.isEmpty()) {
-            say(R.string.sharing_no_wifi)
-            return
-        }
         if (on && vpn.value.status != Status.CONNECTED) {
             say(R.string.sharing_needs_vpn)
             return
         }
+        _shareBusy.value = true
         viewModelScope.launch {
-            _shareBusy.value = true
             try {
+                // The addresses as they are now (the hotspot may have just
+                // been turned on).
+                val addresses = withContext(Dispatchers.IO) { NetUtil.shareAddresses() }
+                _shareAddresses.value = addresses
+                if (on && addresses.isEmpty()) {
+                    say(R.string.sharing_no_wifi)
+                    return@launch
+                }
                 val st = EngineCore.setShare(on, addresses, port, user, pass)
                 _core.value = _core.value?.copy(share = st)
             } catch (e: Exception) {
@@ -526,5 +547,6 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val UI_HOLDER = "ui"
+        private const val STATUS_POLL_MS = 2_000L
     }
 }

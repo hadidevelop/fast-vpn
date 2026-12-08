@@ -12,12 +12,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,10 +53,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -92,23 +94,92 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
     Column(modifier.fillMaxWidth().glass(CardShape, dark), content = content)
 }
 
-// Slowly drifting colour blobs behind everything, so the glass has something to refract.
+// Slowly drifting colour blobs behind everything, so the glass has
+// something to refract. Each blob is drawn once into its own layer and only
+// the layer moves: the drift costs no recomposition and no redraw, just a
+// layer offset per frame. Low-end phones and "Remove animations" get the
+// blobs standing still (LocalEffects).
 @Composable
 fun GlassBackground(modifier: Modifier = Modifier, accent: Color) {
     val extra = LocalExtra.current
-    val inf = rememberInfiniteTransition(label = "bg")
-    val t by inf.animateFloat(0f, 6.2832f, infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart), label = "drift")
+    val effects = LocalEffects.current
     val a = if (extra.dark) 0.55f else 0.42f
-    val glow by animateColorAsState(accent.copy(alpha = a), tween(900), label = "accent")
-    Canvas(modifier.fillMaxSize().background(Brush.verticalGradient(listOf(extra.bgTop, extra.bgBottom)))) {
-        val w = size.width
-        val h = size.height
-        fun blob(c: Color, x: Float, y: Float, r: Float) =
-            drawCircle(Brush.radialGradient(listOf(c, Color.Transparent), Offset(x, y), r), r, Offset(x, y))
-        blob(Brand.Violet.copy(alpha = a), w * (0.15f + 0.08f * cos(t)), h * (0.16f + 0.04f * sin(t)), w * 0.75f)
-        blob(Brand.Cyan.copy(alpha = a * 0.8f), w * (0.90f + 0.06f * sin(t * 1.3f)), h * (0.42f + 0.05f * cos(t)), w * 0.70f)
-        blob(glow, w * (0.45f + 0.10f * sin(t * 0.7f)), h * (0.86f + 0.03f * cos(t * 1.1f)), w * 0.85f)
+    val glow = animateColorAsState(
+        accent.copy(alpha = a), if (effects.motion) tween(900) else snap(), label = "accent",
+    )
+    val top = extra.bgTop
+    val bottom = extra.bgBottom
+    Box(
+        modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val bg = Brush.verticalGradient(listOf(top, bottom))
+                onDrawBehind { drawRect(bg) }
+            },
+    ) {
+        if (effects.ambient) {
+            val inf = rememberInfiniteTransition(label = "bg")
+            val t = inf.animateFloat(0f, 6.2832f, infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart), label = "drift")
+            val blobs = remember(a, glow) {
+                listOf(
+                    Blob({ Brand.Violet.copy(alpha = a) }, 0.15f, 0.16f, 0.75f) { v -> Offset(0.08f * cos(v), 0.04f * sin(v)) },
+                    Blob({ Brand.Cyan.copy(alpha = a * 0.8f) }, 0.90f, 0.42f, 0.70f) { v -> Offset(0.06f * sin(v * 1.3f), 0.05f * cos(v)) },
+                    Blob({ glow.value }, 0.45f, 0.86f, 0.85f) { v -> Offset(0.10f * sin(v * 0.7f), 0.03f * cos(v * 1.1f)) },
+                )
+            }
+            blobs.forEach { DriftLayer(t, it) }
+        } else {
+            // Two blobs, still: drawn once and kept.
+            val violet = Brand.Violet.copy(alpha = a * 0.9f)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val g = glow.value
+                        val w = size.width
+                        val h = size.height
+                        val c1 = Offset(w * 0.18f, h * 0.15f)
+                        val c2 = Offset(w * 0.50f, h * 0.88f)
+                        val b1 = Brush.radialGradient(listOf(violet, Color.Transparent), c1, w * 0.75f)
+                        val b2 = Brush.radialGradient(listOf(g, Color.Transparent), c2, w * 0.85f)
+                        onDrawBehind {
+                            drawCircle(b1, w * 0.75f, c1)
+                            drawCircle(b2, w * 0.85f, c2)
+                        }
+                    },
+            )
+        }
     }
+}
+
+// One blob of the background: where it rests (fractions of the screen), its
+// radius (a fraction of the width), and how it drifts with the phase.
+private class Blob(
+    val color: () -> Color,
+    val x: Float,
+    val y: Float,
+    val radius: Float,
+    val drift: (Float) -> Offset,
+)
+
+@Composable
+private fun DriftLayer(phase: State<Float>, blob: Blob) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                // Read in the layer block: only the layer's offset changes.
+                val d = blob.drift(phase.value)
+                translationX = d.x * size.width
+                translationY = d.y * size.height
+            }
+            .drawWithCache {
+                val c = Offset(size.width * blob.x, size.height * blob.y)
+                val r = size.width * blob.radius
+                val brush = Brush.radialGradient(listOf(blob.color(), Color.Transparent), c, r)
+                onDrawBehind { drawCircle(brush, r, c) }
+            },
+    )
 }
 
 @Composable

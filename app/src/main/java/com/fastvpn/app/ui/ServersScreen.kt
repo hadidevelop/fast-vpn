@@ -108,6 +108,11 @@ fun ServersScreen(vm: MainViewModel, onBack: () -> Unit, onSignIn: () -> Unit) {
     }
 }
 
+// Measured ones first, fastest on top. While a ping runs the order is held as
+// it was when it began, so rows do not jump as results come in; the list
+// sorts once the ping is done.
+private val BySpeed = compareBy<MozLocation>({ if (it.ping > 0) 0 else 1 }, { if (it.ping > 0) it.ping else 0L })
+
 @Composable
 private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Unit) {
     val context = LocalContext.current
@@ -128,22 +133,22 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
         return
     }
 
-    // Measured ones first, fastest on top. While a ping runs the order is
-    // held as it was when it began, so rows do not jump as results come in;
-    // the list sorts once the ping is done.
-    val bySpeed = compareBy<MozLocation>({ if (it.ping > 0) 0 else 1 }, { if (it.ping > 0) it.ping else 0L })
     val frozen = remember(pinging) {
-        if (pinging) locations.sortedWith(bySpeed).mapIndexed { i, l -> l.code.uppercase() to i }.toMap() else null
+        if (pinging) locations.sortedWith(BySpeed).mapIndexed { i, l -> l.code.uppercase() to i }.toMap() else null
     }
-    val sorted = if (frozen != null) {
-        locations.sortedBy { frozen[it.code.uppercase()] ?: Int.MAX_VALUE }
-    } else {
-        locations.sortedWith(bySpeed)
-    }
-    val shown = if (query.isBlank()) sorted else sorted.filter {
+    // Sorted and filtered only when the list, the order or the query change,
+    // not on every recomposition (a streamed ping updates the list per server).
+    val shown = remember(locations, frozen, query) {
+        val sorted = if (frozen != null) {
+            locations.sortedBy { frozen[it.code.uppercase()] ?: Int.MAX_VALUE }
+        } else {
+            locations.sortedWith(BySpeed)
+        }
         val q = query.trim()
-        it.name.contains(q, true) || it.city.contains(q, true) || it.code.equals(q, true) ||
-            Countries.name(context, it.code, it.name).contains(q, true)
+        if (q.isEmpty()) sorted else sorted.filter {
+            it.name.contains(q, true) || it.city.contains(q, true) || it.code.equals(q, true) ||
+                Countries.name(context, it.code, it.name).contains(q, true)
+        }
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         item {
@@ -193,7 +198,7 @@ private fun MasqueList(vm: MainViewModel, selected: String) {
             Text(stringResource(R.string.masque_sni_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
             Spacer(Modifier.height(8.dp))
         }
-        items(names) { name ->
+        items(names, key = { it }) { name ->
             ServerRow(
                 lead = { Sym(Ic.bolt, tint = Brand.Amber, size = 28.dp) },
                 title = name, ping = 0, selected = selected == name, ltr = true,
@@ -204,7 +209,9 @@ private fun MasqueList(vm: MainViewModel, selected: String) {
 
 @Composable
 private fun WarpList(vm: MainViewModel, selected: String) {
-    val endpoints by vm.warpEndpoints.collectAsStateWithLifecycle()
+    val all by vm.warpEndpoints.collectAsStateWithLifecycle()
+    // Keys must be unique; a scan could name one gateway twice.
+    val endpoints = remember(all) { all.distinctBy { it.endpoint } }
     val scanning by vm.scanning.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         item {
@@ -223,7 +230,7 @@ private fun WarpList(vm: MainViewModel, selected: String) {
             }
             Spacer(Modifier.height(8.dp))
         }
-        items(endpoints) { ep ->
+        items(endpoints, key = { it.endpoint }) { ep ->
             ServerRow(
                 lead = { Sym(Ic.servers, tint = MaterialTheme.colorScheme.secondary, size = 26.dp) },
                 title = ep.endpoint, ping = ep.ping, selected = selected == ep.endpoint, ltr = true,

@@ -34,6 +34,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -53,7 +54,10 @@ import com.fastvpn.app.ui.TorScreen
 import com.fastvpn.app.ui.XrayScreen
 import com.fastvpn.app.ui.AppPickerScreen
 import com.fastvpn.app.ui.BrowserSignInScreen
+import com.fastvpn.app.ui.DeviceEffects
+import com.fastvpn.app.ui.Effects
 import com.fastvpn.app.ui.FastTheme
+import com.fastvpn.app.ui.LocalEffects
 import com.fastvpn.app.ui.HomeScreen
 import com.fastvpn.app.ui.MainViewModel
 import com.fastvpn.app.ui.OnboardingScreen
@@ -82,7 +86,13 @@ class MainActivity : ComponentActivity() {
         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         setContent {
             val settings by AppSettings.state.collectAsStateWithLifecycle()
-            CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+            // Read again on resume: "Remove animations" may have changed.
+            var effects by remember { mutableStateOf(DeviceEffects.detect(this)) }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { effects = DeviceEffects.detect(this@MainActivity) }
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                LocalEffects provides Effects(effects),
+            ) {
                 FastTheme(settings.theme, settings.amoled) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         App(onLanguage = { lang ->
@@ -129,6 +139,8 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
         vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshSystem() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.setVisible(true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.setVisible(false) }
 
     val vpnPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) vm.connect()
