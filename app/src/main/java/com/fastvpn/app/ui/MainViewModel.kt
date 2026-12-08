@@ -12,6 +12,7 @@ import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.CoreStatus
 import com.fastvpn.app.EngineCore
 import com.fastvpn.app.EngineErrors
+import com.fastvpn.app.ExitInfo
 import com.fastvpn.app.Fastest
 import com.fastvpn.app.MasqueTransport
 import com.fastvpn.app.MozAccount
@@ -37,6 +38,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -52,6 +56,24 @@ sealed interface SignInUi {
 }
 
 data class AppEntry(val pkg: String, val label: String, val system: Boolean)
+
+// The exit address chip on Home.
+sealed interface ExitUi {
+    data object Hidden : ExitUi
+    data object Loading : ExitUi
+    data class Ready(val ip: String, val country: String) : ExitUi
+    data object Failed : ExitUi
+}
+
+// What the exit depends on: asked again when any of it changes.
+private data class ExitKey(
+    val mode: ConnectionMode,
+    val server: String,
+    val code: String,
+    val since: Long,
+    val epoch: Int,
+    val retry: Int,
+)
 
 class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val settings = AppSettings.state
@@ -93,6 +115,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _iranCoverage = MutableStateFlow(-1.0)
     val iranCoverage: StateFlow<Double> = _iranCoverage
 
+    private val _exit = MutableStateFlow<ExitUi>(ExitUi.Hidden)
+    val exit: StateFlow<ExitUi> = _exit
+    private val exitRetry = MutableStateFlow(0)
+
     // The stream modes (ModesState.kt).
     internal val modesState = ModesState()
 
@@ -127,6 +153,45 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 delay(STATUS_POLL_MS)
             }
         }
+        followExit()
+    }
+
+    // The exit address: asked once each time the VPN connects, reconnects,
+    // changes network or location (VpnState.exitChanged), and on a tap
+    // after a failure; never polled. A change while one is asked cancels it.
+    private fun followExit() {
+        viewModelScope.launch {
+            combine(vpn, exitRetry) { s, retry ->
+                if (s.status == Status.CONNECTED) ExitKey(s.mode, s.server, s.serverCode, s.connectedSince, s.exitEpoch, retry) else null
+            }.distinctUntilChanged().collectLatest { key ->
+                if (key == null) {
+                    _exit.value = ExitUi.Hidden
+                    return@collectLatest
+                }
+                _exit.value = ExitUi.Loading
+                // Let a restarting engine (another location) settle, and
+                // ask only while someone can see Home.
+                delay(EXIT_SETTLE_MS)
+                visible.first { it }
+                var got: ExitInfo? = null
+                for (attempt in 0 until EXIT_ATTEMPTS) {
+                    got = try {
+                        EngineCore.exit().takeIf { it.ip.isNotBlank() }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (got != null) break
+                    delay(EXIT_RETRY_MS)
+                }
+                _exit.value = got?.let { ExitUi.Ready(it.ip, it.country) } ?: ExitUi.Failed
+            }
+        }
+    }
+
+    fun retryExit() {
+        exitRetry.update { it + 1 }
     }
 
     internal val application: Application get() = app
@@ -286,6 +351,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 EngineCore.ensureStarted(app)
                 EngineCore.setLocation(code)
+                VpnState.exitChanged()
             } catch (e: Exception) {
                 sayError(e)
             }
@@ -619,5 +685,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     companion object {
         private const val UI_HOLDER = "ui"
         private const val STATUS_POLL_MS = 2_000L
+        private const val EXIT_SETTLE_MS = 700L
+        private const val EXIT_ATTEMPTS = 2
+        private const val EXIT_RETRY_MS = 3_000L
     }
 }

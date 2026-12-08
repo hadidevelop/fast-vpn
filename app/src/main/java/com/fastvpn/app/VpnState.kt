@@ -21,6 +21,9 @@ data class UiState(
     val blocked: Boolean = false,
     val errorRes: Int = 0,
     val errorDetail: String = "",
+    // Bumped when the way out may have changed while connected (another
+    // network, another location): Home asks for the exit address again.
+    val exitEpoch: Int = 0,
 )
 
 object VpnState {
@@ -44,6 +47,8 @@ object VpnState {
     fun stats(ping: Long, down: Long, up: Long, downTotal: Long, upTotal: Long) = _state.update {
         it.copy(pingMs = ping, downSpeed = down, upSpeed = up, downTotal = downTotal, upTotal = upTotal)
     }
+
+    fun exitChanged() = _state.update { it.copy(exitEpoch = it.exitEpoch + 1) }
 
     fun disconnected(errorRes: Int = 0, detail: String = "") =
         _state.update { UiState(status = Status.DISCONNECTED, mode = it.mode, errorRes = errorRes, errorDetail = detail) }

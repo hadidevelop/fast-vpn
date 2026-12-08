@@ -367,4 +367,8 @@
     <string name="update_err_checksum">فایل دریافتی با checksum منتشرشده یکی نیست؛ نصب نشد</string>
     <string name="update_err_signature">فایل با امضای رسمی برنامه امضا نشده است؛ نصب نشد</string>
     <string name="update_err_install">نصب انجام نشد</string>
+    <string name="exit_ip">آی‌پی</string>
+    <string name="exit_ip_copied">آی‌پی کپی شد</string>
+    <string name="exit_ip_copy">کپی آی‌پی</string>
+    <string name="exit_ip_failed">آی‌پی دریافت نشد · تلاش دوباره</string>
 </resources>

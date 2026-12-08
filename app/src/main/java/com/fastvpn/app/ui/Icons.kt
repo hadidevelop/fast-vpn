@@ -112,6 +112,25 @@ object Countries {
     fun name(context: Context, code: String, fallback: String = ""): String =
         names[normalize(code)]?.let { context.getString(it) } ?: fallback.ifEmpty { code.uppercase(Locale.US) }
 
+    // Any country's name in the app's language: ours for Mozilla's
+    // locations, else the system's.
+    fun anyName(context: Context, code: String): String {
+        val c = normalize(code)
+        names[c]?.let { return context.getString(it) }
+        val locale = context.resources.configuration.locales[0] ?: Locale.getDefault()
+        val region = c.uppercase(Locale.US)
+        val name = runCatching { Locale.Builder().setRegion(region).build().getDisplayCountry(locale) }.getOrNull()
+        return name?.takeIf { it.isNotBlank() && it != region } ?: region
+    }
+
+    // The flag as an emoji (two regional indicator letters); empty for
+    // anything that is not two letters.
+    fun emoji(code: String): String {
+        val c = code.uppercase(Locale.US)
+        if (c.length != 2 || c.any { it !in 'A'..'Z' }) return ""
+        return String(Character.toChars(0x1F1E6 + (c[0] - 'A'))) + String(Character.toChars(0x1F1E6 + (c[1] - 'A')))
+    }
+
     // "Belgium, Brussels": the city in English, and only when the server
     // list names one.
     fun label(context: Context, code: String, city: String, fallback: String = ""): String {

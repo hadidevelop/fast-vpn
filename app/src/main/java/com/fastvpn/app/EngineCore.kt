@@ -68,6 +68,10 @@ data class MasqueInfo(
 // What a test of an Xray config found.
 data class XrayResult(val index: Int, val name: String, val ping: Long, val error: String)
 
+// The public address the VPN's traffic leaves from, and its country
+// (ISO code, upper case; empty when unknown).
+data class ExitInfo(val ip: String, val country: String)
+
 // Events of the streamed Xray ping; indexes are into the links sent.
 sealed interface XrayPingEvent {
     data class Start(val indexes: List<Int>) : XrayPingEvent
@@ -620,6 +624,12 @@ object EngineCore {
     suspend fun xrayTest(links: List<String>): List<XrayResult> {
         val j = JSONObject(api("POST", "/api/mobile/xray/test", JSONObject().put("configs", JSONArray(links)), timeoutMs = 90_000))
         return xrayResults(j.optJSONArray("results"))
+    }
+
+    // Asked by the core through the VPN, in every mode (GET /api/mobile/exit).
+    suspend fun exit(): ExitInfo {
+        val j = JSONObject(api("GET", "/api/mobile/exit", timeoutMs = 35_000))
+        return ExitInfo(j.optString("ip"), j.optString("country"))
     }
 
     // The streamed ping of every config (POST /api/mobile/xray/ping with

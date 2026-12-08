@@ -354,4 +354,8 @@
     <string name="update_err_checksum">The download does not match the published checksum; not installed</string>
     <string name="update_err_signature">The file is not signed with the app\'s official key; not installed</string>
     <string name="update_err_install">Installation failed</string>
+    <string name="exit_ip">IP address</string>
+    <string name="exit_ip_copied">IP address copied</string>
+    <string name="exit_ip_copy">Copy the IP address</string>
+    <string name="exit_ip_failed">Could not get the IP · retry</string>
 </resources>

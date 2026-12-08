@@ -462,6 +462,7 @@ class FastVpnService : VpnService() {
                 if (changed) {
                     scope.launch {
                         runCatching { EngineCore.command("net 1") }
+                        VpnState.exitChanged()
                         // The hotspot's or the new Wi-Fi's address comes up a
                         // moment later.
                         delay(SHARE_FOLLOW_DELAY_MS)

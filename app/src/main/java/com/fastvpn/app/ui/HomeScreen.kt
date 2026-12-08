@@ -1,12 +1,24 @@
 package com.fastvpn.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -18,6 +30,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +43,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -48,8 +63,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -253,6 +272,8 @@ fun HomeScreen(
                 }
             }
 
+            ExitChip(vm)
+
             Spacer(Modifier.height(12.dp))
             AnimatedVisibility(
                 vpn.status == Status.CONNECTED,
@@ -295,6 +316,131 @@ fun HomeScreen(
             }
         }
     }
+}
+
+// Where the traffic leaves from while connected: the flag, the country in
+// the app's language and the public address, asked through the VPN. A long
+// press copies the address; after a failure a tap asks again.
+@Composable
+private fun ExitChip(vm: MainViewModel) {
+    val exit by vm.exit.collectAsStateWithLifecycle()
+    val effects = LocalEffects.current
+    val shown = exit != ExitUi.Hidden
+    // The last thing shown stays while the chip leaves (a plain holder: no
+    // state written during composition).
+    val held = remember { arrayOf<ExitUi>(ExitUi.Loading) }
+    if (shown) held[0] = exit
+    val last = if (shown) exit else held[0]
+    AnimatedVisibility(
+        shown,
+        enter = if (effects.motion) expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(220)) else EnterTransition.None,
+        exit = if (effects.motion) shrinkVertically(tween(180)) + fadeOut(tween(150)) else ExitTransition.None,
+    ) {
+        Column {
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                ExitPill(last, onRetry = vm::retryExit)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExitPill(state: ExitUi, onRetry: () -> Unit) {
+    val context = LocalContext.current
+    val extra = LocalExtra.current
+    val effects = LocalEffects.current
+    val haptics = LocalHapticFeedback.current
+    val copied = stringResource(R.string.exit_ip_copied)
+    val label = stringResource(R.string.exit_ip)
+    val shape = RoundedCornerShape(50)
+    val ready = state as? ExitUi.Ready
+    Row(
+        Modifier
+            .glass(shape, extra.dark)
+            .clip(shape)
+            .combinedClickable(
+                onClick = { if (state == ExitUi.Failed) onRetry() },
+                onLongClick = {
+                    if (ready != null) {
+                        Haptics.confirm(haptics)
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText(label, ready.ip))
+                        // Android 13+ shows its own note for a copy.
+                        if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onLongClickLabel = stringResource(R.string.exit_ip_copy),
+            )
+            .padding(horizontal = 16.dp, vertical = 9.dp)
+            .animateContentSize(if (effects.motion) spring(stiffness = Spring.StiffnessMediumLow) else snap()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (state) {
+            is ExitUi.Ready -> {
+                val flag = Countries.emoji(state.country)
+                if (flag.isNotEmpty()) {
+                    Text(flag, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.width(8.dp))
+                } else {
+                    Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                if (state.country.isNotEmpty()) {
+                    Text(
+                        Countries.anyName(context, state.country), style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp),
+                    )
+                    Text("  ·  ", style = MaterialTheme.typography.labelLarge, color = extra.muted)
+                }
+                // An address reads left to right in Persian too.
+                Text(
+                    "\u2066${state.ip}\u2069", style = MaterialTheme.typography.labelLarge, color = extra.muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            ExitUi.Failed -> {
+                Sym(Ic.refresh, tint = extra.muted, size = 16.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.exit_ip_failed), style = MaterialTheme.typography.labelLarge, color = extra.muted)
+            }
+            else -> {
+                Sym(Ic.globe, tint = extra.muted, size = 16.dp)
+                Spacer(Modifier.width(8.dp))
+                ExitShimmer(effects.ambient)
+            }
+        }
+    }
+}
+
+// The address being asked: a soft bar that shimmers on capable phones and
+// stands still (a muted "…") on light effects.
+@Composable
+private fun ExitShimmer(animate: Boolean) {
+    val extra = LocalExtra.current
+    val base = if (extra.dark) Color.White else Color.Black
+    if (!animate) {
+        Text("…", style = MaterialTheme.typography.labelLarge, color = extra.muted, modifier = Modifier.width(120.dp))
+        return
+    }
+    val t = rememberInfiniteTransition(label = "exitShimmer")
+    val x by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "x")
+    Box(
+        Modifier
+            .size(width = 140.dp, height = 12.dp)
+            .clip(RoundedCornerShape(50))
+            .drawBehind {
+                drawRect(base.copy(alpha = 0.08f))
+                val w = size.width * 0.45f
+                val start = -w + (size.width + w) * x
+                drawRect(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, base.copy(alpha = 0.16f), Color.Transparent),
+                        startX = start, endX = start + w,
+                    ),
+                )
+            },
+    )
 }
 
 @Composable
