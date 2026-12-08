@@ -253,7 +253,7 @@ private fun WarpList(vm: MainViewModel, selected: String) {
 }
 
 @Composable
-private fun ServerRow(
+internal fun ServerRow(
     lead: @Composable () -> Unit,
     title: String,
     ping: Long,
@@ -262,6 +262,7 @@ private fun ServerRow(
     ltr: Boolean = false,
     testing: Boolean = false,
     modifier: Modifier = Modifier,
+    onRemove: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val dark = LocalExtra.current.dark
@@ -304,6 +305,11 @@ private fun ServerRow(
             )
         } else {
             PingText(ping)
+        }
+        if (onRemove != null) {
+            IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
+                Sym(Ic.delete, tint = LocalExtra.current.muted, size = 18.dp, description = stringResource(R.string.remove))
+            }
         }
         // The check pops in on the chosen row.
         val check by animateFloatAsState(if (selected) 1f else 0f, Motion.pop, label = "check")

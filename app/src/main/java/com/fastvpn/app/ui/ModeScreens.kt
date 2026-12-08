@@ -14,10 +14,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -28,9 +31,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +55,7 @@ import com.fastvpn.app.R
 import com.fastvpn.app.SshTransport
 import com.fastvpn.app.TorTransport
 import com.fastvpn.app.XrayConfig
+import com.fastvpn.app.XrayResult
 
 // A text field for names, keys and addresses: always left to right.
 @Composable
@@ -87,83 +93,144 @@ private fun Muted(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
 }
 
-// Xray: the user's configs, subscriptions and the free list.
+// Xray: the user's configs, subscriptions and the free list. A lazy list:
+// a subscription can bring hundreds of configs, and only the rows on screen
+// are composed (and only their spinners run) on a slow phone.
 @Composable
 fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val s by vm.settings.collectAsStateWithLifecycle()
     val results by vm.modesState.results.collectAsStateWithLifecycle()
     val busy by vm.modesState.xrayBusy.collectAsStateWithLifecycle()
+    val pinging by vm.modesState.xrayPinging.collectAsStateWithLifecycle()
+    val testing by vm.modesState.xrayTesting.collectAsStateWithLifecycle()
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.importXrayFile(it) } }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { vm.importXrayQr(it) } }
     LaunchedEffect(Unit) {
         if (s.xrayConfigs.none { it.fromSub } && s.xraySubs.isNotEmpty()) vm.refreshXraySubs()
     }
-
-    Page(stringResource(R.string.mode_xray), onBack) {
-        if (s.xraySubs.any { it in Config.FREE_SUBS }) {
-            Hint(Ic.info, stringResource(R.string.xray_free_notice))
-            Spacer(Modifier.height(8.dp))
+    // The first time the list is opened (nothing measured yet), every config
+    // is pinged by itself, once the subscriptions are in.
+    var autoPinged by rememberSaveable { mutableStateOf(false) }
+    val hasConfigs = s.xrayConfigs.isNotEmpty()
+    LaunchedEffect(busy, hasConfigs) {
+        if (!autoPinged && !busy && hasConfigs && results.isEmpty()) {
+            autoPinged = true
+            vm.pingXray()
         }
-        SectionTitle(stringResource(R.string.xray_add))
-        Card {
-            Row2(Ic.copy, stringResource(R.string.xray_paste), stringResource(R.string.xray_paste_hint), onClick = {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                vm.importXrayText(text)
-            })
-            Row2(Ic.qr, stringResource(R.string.xray_qr), stringResource(R.string.xray_qr_hint), onClick = { image.launch("image/*") })
-            Row2(Ic.open, stringResource(R.string.xray_file), stringResource(R.string.xray_file_hint), onClick = { file.launch(arrayOf("*/*")) })
-        }
+    }
+    // Leaving the screen stops the ping and its Xrays.
+    DisposableEffect(Unit) { onDispose { vm.cancelXrayPing() } }
 
-        SectionTitle(stringResource(R.string.xray_subs))
-        Card {
-            s.xraySubs.forEach { u ->
-                Row2(Ic.sync, if (u in Config.FREE_SUBS) stringResource(R.string.xray_free_sub) else u.removePrefix("https://"), if (u in Config.FREE_SUBS) u.removePrefix("https://") else null) {
-                    IconButton(onClick = { vm.removeXraySub(u) }) { Sym(Ic.delete, description = stringResource(R.string.remove)) }
+    // While a ping runs the order is held as it was when it began, so rows do
+    // not jump as figures come in; the list sorts by speed once it is done.
+    val frozen = remember(pinging) {
+        if (pinging) s.xrayConfigs.sortedWith(xraySpeed(results)).mapIndexed { i, c -> c.link to i }.toMap() else null
+    }
+    val shown = remember(s.xrayConfigs, results, frozen) {
+        if (frozen != null) s.xrayConfigs.sortedBy { frozen[it.link] ?: Int.MAX_VALUE } else s.xrayConfigs.sortedWith(xraySpeed(results))
+    }
+    val measured = s.xrayConfigs.size - testing.size
+    val appear = rememberAppearState()
+    val subLabel = stringResource(R.string.xray_from_sub)
+
+    LazyPage(
+        stringResource(R.string.mode_xray), onBack,
+        actions = {
+            if (pinging) {
+                CircularProgressIndicator(Modifier.padding(11.dp).size(18.dp), strokeWidth = 2.dp)
+            } else if (hasConfigs) {
+                IconButton(onClick = { vm.pingXray() }) { Sym(Ic.refresh, description = stringResource(R.string.xray_ping_all)) }
+            }
+        },
+    ) {
+        item(key = "head") {
+            Column {
+                if (s.xraySubs.any { it in Config.FREE_SUBS }) {
+                    Hint(Ic.info, stringResource(R.string.xray_free_notice))
+                    Spacer(Modifier.height(8.dp))
+                }
+                SectionTitle(stringResource(R.string.xray_add))
+                Card {
+                    Row2(Ic.copy, stringResource(R.string.xray_paste), stringResource(R.string.xray_paste_hint), onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                        vm.importXrayText(text)
+                    })
+                    Row2(Ic.qr, stringResource(R.string.xray_qr), stringResource(R.string.xray_qr_hint), onClick = { image.launch("image/*") })
+                    Row2(Ic.open, stringResource(R.string.xray_file), stringResource(R.string.xray_file_hint), onClick = { file.launch(arrayOf("*/*")) })
+                }
+
+                SectionTitle(stringResource(R.string.xray_subs))
+                Card {
+                    s.xraySubs.forEach { u ->
+                        Row2(Ic.sync, if (u in Config.FREE_SUBS) stringResource(R.string.xray_free_sub) else u.removePrefix("https://"), if (u in Config.FREE_SUBS) u.removePrefix("https://") else null) {
+                            IconButton(onClick = { vm.removeXraySub(u) }) { Sym(Ic.delete, description = stringResource(R.string.remove)) }
+                        }
+                    }
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        var url by rememberSaveable { mutableStateOf("") }
+                        LtrField(url, { url = it.trim() }, stringResource(R.string.xray_sub_url), "https://…")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { vm.refreshXraySubs() }, enabled = !busy && s.xraySubs.isNotEmpty()) { Text(stringResource(R.string.xray_update)) }
+                            Button(onClick = { vm.addXraySub(url); url = "" }, enabled = url.isNotBlank(), modifier = Modifier.weight(1f)) { Text(stringResource(R.string.add)) }
+                        }
+                        if (Config.FREE_SUBS.any { it !in s.xraySubs }) {
+                            TextButton(onClick = { Config.FREE_SUBS.forEach { if (it !in s.xraySubs) vm.addXraySub(it) } }) { Text(stringResource(R.string.xray_free_restore)) }
+                        }
+                    }
+                }
+
+                SectionTitle(stringResource(R.string.xray_configs, s.xrayConfigs.size))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (pinging) {
+                        OutlinedButton(onClick = { vm.cancelXrayPing() }, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.xray_ping_stop, measured, s.xrayConfigs.size), maxLines = 1)
+                        }
+                    } else {
+                        Button(onClick = { vm.pingXray() }, enabled = !busy && hasConfigs, modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.xray_ping_all))
+                        }
+                    }
+                    OutlinedButton(onClick = { vm.dropFailedXray() }, enabled = !busy && !pinging && results.isNotEmpty()) { Text(stringResource(R.string.xray_drop_failed)) }
+                }
+                AnimatedVisibility(busy) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
+                Spacer(Modifier.height(8.dp))
+                ServerRow(
+                    lead = { Sym(Ic.bolt, tint = Brand.Amber, size = 28.dp) },
+                    title = stringResource(R.string.xray_best),
+                    subtitle = stringResource(R.string.xray_best_hint),
+                    ping = 0, selected = s.xrayPick.isEmpty(),
+                ) { vm.pickXray("") }
+                if (!hasConfigs) {
+                    Spacer(Modifier.height(8.dp))
+                    Card { Row2(Ic.info, stringResource(R.string.xray_empty)) }
                 }
             }
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                var url by rememberSaveable { mutableStateOf("") }
-                LtrField(url, { url = it.trim() }, stringResource(R.string.xray_sub_url), "https://…")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.refreshXraySubs() }, enabled = !busy && s.xraySubs.isNotEmpty()) { Text(stringResource(R.string.xray_update)) }
-                    Button(onClick = { vm.addXraySub(url); url = "" }, enabled = url.isNotBlank(), modifier = Modifier.weight(1f)) { Text(stringResource(R.string.add)) }
-                }
-                if (Config.FREE_SUBS.any { it !in s.xraySubs }) {
-                    TextButton(onClick = { Config.FREE_SUBS.forEach { if (it !in s.xraySubs) vm.addXraySub(it) } }) { Text(stringResource(R.string.xray_free_restore)) }
-                }
+        }
+        itemsIndexed(shown, key = { _, c -> c.link }) { i, c ->
+            val r = results[c.link]
+            Appear(appear, c.link, i, Modifier.animateItem()) {
+                ServerRow(
+                    lead = { Sym(Ic.servers, tint = MaterialTheme.colorScheme.secondary, size = 24.dp) },
+                    title = c.name.ifBlank { c.protocol.uppercase() },
+                    subtitle = listOf(c.protocol.uppercase(), if (c.fromSub) subLabel else "").filter { it.isNotEmpty() }.joinToString(" · "),
+                    ping = r?.ping ?: 0,
+                    selected = s.xrayPick == c.link,
+                    testing = pinging && c.link in testing,
+                    onRemove = { vm.removeXrayConfig(c.link) },
+                ) { vm.pickXray(c.link) }
             }
         }
-
-        SectionTitle(stringResource(R.string.xray_configs, s.xrayConfigs.size))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(onClick = { vm.testXray() }, enabled = !busy && s.xrayConfigs.isNotEmpty(), modifier = Modifier.weight(1f)) { Text(stringResource(R.string.xray_test)) }
-            OutlinedButton(onClick = { vm.dropFailedXray() }, enabled = !busy && results.isNotEmpty()) { Text(stringResource(R.string.xray_drop_failed)) }
-        }
-        AnimatedVisibility(busy) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
-        Spacer(Modifier.height(8.dp))
-        Card {
-            PickRow(stringResource(R.string.xray_best), stringResource(R.string.xray_best_hint), s.xrayPick.isEmpty()) { vm.pickXray("") }
-            val sorted = s.xrayConfigs.sortedWith(compareBy<XrayConfig> { c -> results[c.link]?.ping?.let { if (it > 0) it else Long.MAX_VALUE - 1 } ?: Long.MAX_VALUE })
-            sorted.take(150).forEach { c ->
-                val r = results[c.link]
-                val detail = listOf(
-                    c.protocol.uppercase(),
-                    if (c.fromSub) stringResource(R.string.xray_from_sub) else "",
-                    when {
-                        r == null -> ""
-                        r.ping > 0 -> stringResource(R.string.ms, r.ping)
-                        else -> stringResource(R.string.xray_failed)
-                    },
-                ).filter { it.isNotEmpty() }.joinToString(" · ")
-                PickRow(c.name, detail, s.xrayPick == c.link, onRemove = { vm.removeXrayConfig(c.link) }) { vm.pickXray(c.link) }
-            }
-            if (s.xrayConfigs.isEmpty()) Row2(Ic.info, stringResource(R.string.xray_empty))
-        }
-        Spacer(Modifier.height(24.dp))
+        item(key = "foot") { Spacer(Modifier.height(24.dp)) }
     }
 }
+
+// Measured and working first, fastest on top; failed next; not measured last.
+private fun xraySpeed(results: Map<String, XrayResult>) = compareBy<XrayConfig>(
+    { c -> results[c.link]?.ping?.let { if (it > 0) 0 else 1 } ?: 2 },
+    { c -> results[c.link]?.ping?.takeIf { it > 0 } ?: 0L },
+)
 
 @Composable
 private fun PickRow(title: String, subtitle: String, selected: Boolean, onRemove: (() -> Unit)? = null, onClick: () -> Unit) {

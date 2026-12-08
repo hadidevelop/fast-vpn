@@ -24,6 +24,9 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/socks"
 )
 
+// ErrRefused: Xray exited at start, which it does when a config is wrong.
+var ErrRefused = errors.New("Xray refused the config")
+
 // Binary is Xray's executable as the app ships it.
 const Binary = "libxray.so"
 
@@ -186,12 +189,17 @@ func Start(ctx context.Context, dir string, cs []Config) (*Instance, error) {
 		close(in.exited)
 	}()
 	if !proc.WaitPort(ports[len(ports)-1], 8*time.Second, in.exited) {
+		exited := !in.Running()
 		in.Stop()
 		mu.Lock()
 		msg := strings.Join(tail, " | ")
 		mu.Unlock()
 		if msg == "" {
 			msg = "it did not start"
+		}
+		if exited {
+			// Xray refused the config (one bad outbound is enough).
+			return nil, fmt.Errorf("Xray: %s: %w", msg, ErrRefused)
 		}
 		return nil, fmt.Errorf("Xray: %s", msg)
 	}

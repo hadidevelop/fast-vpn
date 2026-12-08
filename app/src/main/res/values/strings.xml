@@ -289,12 +289,12 @@
     <string name="add">افزودن</string>
     <string name="xray_free_restore">افزودن دوباره فهرست رایگان</string>
     <string name="xray_configs">کانفیگ‌ها (%1$d)</string>
-    <string name="xray_test">آزمایش همه</string>
+    <string name="xray_ping_all">پینگ همه</string>
+    <string name="xray_ping_stop">توقف (%1$d از %2$d)</string>
     <string name="xray_drop_failed">حذف ناموفق‌ها</string>
     <string name="xray_best">بهترین به‌طور خودکار</string>
     <string name="xray_best_hint">هنگام اتصال کانفیگ‌ها آزمایش می‌شوند و سریع‌ترین انتخاب می‌شود</string>
     <string name="xray_from_sub">اشتراک</string>
-    <string name="xray_failed">ناموفق</string>
     <string name="xray_empty">هنوز کانفیگی نیست. یکی اضافه کنید یا اشتراک را به‌روز کنید.</string>
     <string name="xray_best_count">بهترین از %1$d کانفیگ</string>
     <string name="xray_count">%1$d کانفیگ</string>

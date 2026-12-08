@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/npv"
@@ -27,6 +28,7 @@ func registerModesAPI() {
 	service.HandleAPI("POST /api/mobile/xray/parse", handleXrayParse)
 	service.HandleAPI("POST /api/mobile/xray/fetch", handleXrayFetch)
 	service.HandleAPI("POST /api/mobile/xray/test", handleXrayTest)
+	service.HandleAPI("POST /api/mobile/xray/ping", handleXrayPing)
 	service.HandleAPI("GET /api/mobile/tor", handleTorStatus)
 	service.HandleAPI("POST /api/mobile/tor/bridges", handleTorBridges)
 }
@@ -122,6 +124,90 @@ func handleXrayTest(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range res {
 		res[i].Index = idx[res[i].Index]
+	}
+	service.WriteJSON(w, http.StatusOK, map[string]any{"results": res})
+}
+
+// xrayPingMax bounds one ping: the app keeps at most 400 configs.
+const xrayPingMax = 400
+
+// handleXrayPing measures the real delay of every config the app sends
+// (xray.Ping: bounded Xrays and probes, each within xray.DefaultPing.Each).
+// With stream the answer is NDJSON as it goes: {type: start, indexes} (the
+// configs measured, in order), {type: config, result} for each as it
+// finishes, a config that cannot be read at once as failed, and last
+// {type: result, results} fastest first. Without it only {results}.
+// Closing the connection stops the ping and its Xrays.
+func handleXrayPing(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Configs []string `json:"configs"`
+		Stream  bool     `json:"stream"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		service.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if !xray.Available() {
+		service.WriteJSON(w, http.StatusConflict, map[string]string{"error": "Xray is not in this build"})
+		return
+	}
+	if len(req.Configs) > xrayPingMax {
+		req.Configs = req.Configs[:xrayPingMax]
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	var (
+		cs      []xray.Config
+		idx     []int
+		bad     []xray.Result
+		emitMu  sync.Mutex
+		encoder = json.NewEncoder(w)
+	)
+	for i, l := range req.Configs {
+		c, err := xray.Parse(l)
+		if err != nil {
+			bad = append(bad, xray.Result{Index: i, MS: -1, Error: "unusable config"})
+			continue
+		}
+		cs = append(cs, c)
+		idx = append(idx, i)
+	}
+	emit := func(v any) {
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		if encoder.Encode(v) != nil {
+			cancel()
+			return
+		}
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+	}
+	if req.Stream {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		emit(map[string]any{"type": "start", "indexes": idx})
+		for _, b := range bad {
+			emit(map[string]any{"type": "config", "result": b})
+		}
+	}
+	res := xray.Ping(ctx, xrayDir(), cs, xray.DefaultPing, func(x xray.Result) {
+		if req.Stream {
+			x.Index = idx[x.Index]
+			emit(map[string]any{"type": "config", "result": x})
+		}
+	})
+	for i := range res {
+		res[i].Index = idx[res[i].Index]
+	}
+	res = append(res, bad...)
+	if req.Stream {
+		emit(map[string]any{"type": "result", "results": res})
+		return
 	}
 	service.WriteJSON(w, http.StatusOK, map[string]any{"results": res})
 }

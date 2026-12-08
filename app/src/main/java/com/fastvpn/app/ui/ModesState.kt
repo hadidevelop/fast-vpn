@@ -12,15 +12,19 @@ import com.fastvpn.app.SettingsSnapshot
 import com.fastvpn.app.TorTransport
 import com.fastvpn.app.VpnControl
 import com.fastvpn.app.XrayConfig
+import com.fastvpn.app.XrayPingEvent
 import com.fastvpn.app.XrayResult
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,6 +33,12 @@ class ModesState {
     val available: StateFlow<ModesAvailable> = _available
     internal val _results = MutableStateFlow<Map<String, XrayResult>>(emptyMap())
     val results: StateFlow<Map<String, XrayResult>> = _results
+    // Links of the configs the running ping has not measured yet.
+    internal val _xrayTesting = MutableStateFlow<Set<String>>(emptySet())
+    val xrayTesting: StateFlow<Set<String>> = _xrayTesting
+    internal val _xrayPinging = MutableStateFlow(false)
+    val xrayPinging: StateFlow<Boolean> = _xrayPinging
+    internal var xrayPingJob: Job? = null
     internal val _xrayBusy = MutableStateFlow(false)
     val xrayBusy: StateFlow<Boolean> = _xrayBusy
     internal val _torBusy = MutableStateFlow(false)
@@ -172,27 +182,47 @@ fun MainViewModel.refreshXraySubs() {
     }
 }
 
-// Tests the configs (40 at a time) with real traffic.
-fun MainViewModel.testXray() {
-    if (modesState._xrayBusy.value) return
-    viewModelScope.launch {
-        modesState._xrayBusy.value = true
+// Measures every config's real delay; each row gets its figure as the core
+// streams it. A ping already running is left alone.
+fun MainViewModel.pingXray() {
+    if (modesState._xrayPinging.value) return
+    val list = settings.value.xrayConfigs
+    if (list.isEmpty()) return
+    val links = list.map { it.link }
+    modesState._xrayPinging.value = true
+    modesState.xrayPingJob = viewModelScope.launch {
+        var any = false
         try {
             EngineCore.ensureStarted(application)
-            val list = settings.value.xrayConfigs
-            val out = HashMap<String, XrayResult>()
-            for (chunk in list.chunked(40).take(5)) {
-                val res = EngineCore.xrayTest(chunk.map { it.link })
-                for (r in res) chunk.getOrNull(r.index)?.let { out[it.link] = r }
-                modesState._results.value = HashMap(out)
+            EngineCore.xrayPingStream(links) { ev ->
+                when (ev) {
+                    is XrayPingEvent.Start -> modesState._xrayTesting.value = links.toSet()
+                    is XrayPingEvent.Config -> {
+                        val link = links.getOrNull(ev.result.index) ?: return@xrayPingStream
+                        if (ev.result.ping > 0) any = true
+                        modesState._results.update { it + (link to ev.result) }
+                        modesState._xrayTesting.update { it - link }
+                    }
+                    is XrayPingEvent.Done -> modesState._xrayTesting.value = emptySet()
+                }
             }
-            if (out.values.none { it.ping > 0 }) say(R.string.xray_none_working)
+            if (!any) say(R.string.xray_none_working)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             sayError(e)
         } finally {
-            modesState._xrayBusy.value = false
+            modesState._xrayTesting.value = emptySet()
+            modesState._xrayPinging.value = false
         }
     }
+}
+
+// Stops the running ping (the screen was left, or the user pressed Stop);
+// the figures that came stay.
+fun MainViewModel.cancelXrayPing() {
+    modesState.xrayPingJob?.cancel()
+    modesState.xrayPingJob = null
 }
 
 // Keeps only the configs that carried traffic in the last test.

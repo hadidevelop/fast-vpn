@@ -68,6 +68,13 @@ data class MasqueInfo(
 // What a test of an Xray config found.
 data class XrayResult(val index: Int, val name: String, val ping: Long, val error: String)
 
+// Events of the streamed Xray ping; indexes are into the links sent.
+sealed interface XrayPingEvent {
+    data class Start(val indexes: List<Int>) : XrayPingEvent
+    data class Config(val result: XrayResult) : XrayPingEvent
+    data class Done(val results: List<XrayResult>) : XrayPingEvent
+}
+
 // Configs read from text, a file or a subscription.
 data class XrayParsed(val configs: List<XrayConfig>, val skipped: Int, val error: String)
 
@@ -604,14 +611,77 @@ object EngineCore {
     suspend fun xrayFetch(url: String): XrayParsed =
         parsed(JSONObject(api("POST", "/api/mobile/xray/fetch", JSONObject().put("url", url), timeoutMs = 90_000)), true)
 
+    private fun xrayResult(o: JSONObject) =
+        XrayResult(o.optInt("index"), o.optString("name"), o.optLong("ping_ms", -1), o.optString("error"))
+
+    private fun xrayResults(a: JSONArray?): List<XrayResult> =
+        if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::xrayResult) }
+
     suspend fun xrayTest(links: List<String>): List<XrayResult> {
         val j = JSONObject(api("POST", "/api/mobile/xray/test", JSONObject().put("configs", JSONArray(links)), timeoutMs = 90_000))
-        val a = j.optJSONArray("results") ?: JSONArray()
-        return (0 until a.length()).map {
-            val o = a.getJSONObject(it)
-            XrayResult(o.optInt("index"), o.optString("name"), o.optLong("ping_ms", -1), o.optString("error"))
-        }
+        return xrayResults(j.optJSONArray("results"))
     }
+
+    // The streamed ping of every config (POST /api/mobile/xray/ping with
+    // stream): NDJSON, {type: start, indexes}, {type: config, result} per
+    // config as it finishes, last {type: result, results}. Cancelling the
+    // coroutine closes the connection, which stops the core's ping and its
+    // Xrays. onEvent runs on the IO thread.
+    suspend fun xrayPingStream(links: List<String>, onEvent: (XrayPingEvent) -> Unit): List<XrayResult> =
+        withContext(Dispatchers.IO) {
+            if (base.isEmpty()) throw EngineException("Engine core is not running")
+            val c = URL("$base/api/mobile/xray/ping").openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            // A blocking read does not see the cancel: closing the
+            // connection ends it.
+            val closer = coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { c.disconnect() }
+            try {
+                c.requestMethod = "POST"
+                c.connectTimeout = 5_000
+                // Per read: each config answers within the core's own bound
+                // (5 s; an Xray starts within 8 s), so silence this long
+                // means the core is stuck.
+                c.readTimeout = 60_000
+                c.setRequestProperty("X-Local-Token", token)
+                c.setRequestProperty("Accept", "application/x-ndjson, application/json")
+                c.setRequestProperty("Content-Type", "application/json")
+                c.doOutput = true
+                val body = JSONObject().put("configs", JSONArray(links)).put("stream", true)
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                val code = c.responseCode
+                if (code >= 400) {
+                    val text = c.errorStream?.use { it.readBytes().decodeToString() }.orEmpty()
+                    val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
+                    throw EngineException(msg.ifBlank { "HTTP $code" }, code)
+                }
+                var result: List<XrayResult>? = null
+                BufferedReader(InputStreamReader(c.inputStream, Charsets.UTF_8)).use { r ->
+                    while (true) {
+                        ensureActive()
+                        val line = r.readLine() ?: break
+                        if (line.isBlank()) continue
+                        val j = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                        when (j.optString("type")) {
+                            "start" -> {
+                                val a = j.optJSONArray("indexes") ?: JSONArray()
+                                onEvent(XrayPingEvent.Start((0 until a.length()).map { a.optInt(it) }))
+                            }
+                            "config" -> j.optJSONObject("result")?.let { onEvent(XrayPingEvent.Config(xrayResult(it))) }
+                            "result" -> {
+                                val list = xrayResults(j.optJSONArray("results"))
+                                result = list
+                                onEvent(XrayPingEvent.Done(list))
+                            }
+                            "error" -> throw EngineException(j.optString("error").ifBlank { "ping failed" })
+                        }
+                    }
+                }
+                ensureActive()
+                result ?: throw EngineException("ping ended without a result")
+            } finally {
+                closer?.dispose()
+                c.disconnect()
+            }
+        }
 
     // Bridges from Tor's distribution for Iran; the number now kept.
     suspend fun torFetchBridges(): Pair<Int, String> {
