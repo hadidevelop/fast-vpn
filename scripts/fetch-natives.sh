@@ -78,7 +78,7 @@ build_psiphon() {
       export GOTOOLCHAIN="$PSIPHON_GO" GOFLAGS="$mod"
       if [ -n "$ndk" ] && CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM="$goarm" CC="$tc/bin/${triple}24-clang" \
           CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
-          go build -trimpath -buildvcs=false -ldflags "-s -w" -o "$out/$abi/libpsiphon.so" ./ConsoleClient; then
+          go build -trimpath -buildvcs=false -ldflags "-s -w -checklinkname=0" -o "$out/$abi/libpsiphon.so" ./ConsoleClient; then
         echo "psiphon $abi: android build"
       else
         # A static Linux build runs on Android too; the config names resolvers.
