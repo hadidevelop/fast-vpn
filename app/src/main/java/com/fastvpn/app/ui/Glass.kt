@@ -21,6 +21,16 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -211,9 +221,27 @@ fun GlassSheet(visible: Boolean, title: String, onDismiss: () -> Unit, content: 
             enter = slideInVertically(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
             exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(220)),
         ) {
+            // Drag the sheet down to close it, like iOS.
+            val drag = remember { Animatable(0f) }
+            val scope = rememberCoroutineScope()
+            LaunchedEffect(Unit) { drag.snapTo(0f) }
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .offset { IntOffset(0, drag.value.roundToInt()) }
+                    .draggable(
+                        orientation = Orientation.Vertical,
+                        state = rememberDraggableState { delta ->
+                            scope.launch { drag.snapTo((drag.value + delta).coerceAtLeast(0f)) }
+                        },
+                        onDragStopped = { velocity ->
+                            if (drag.value > 160f || velocity > 1400f) {
+                                onDismiss()
+                            } else {
+                                scope.launch { drag.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium)) }
+                            }
+                        },
+                    )
                     .clip(RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp))
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = if (dark) 0.94f else 0.97f))
                     .glass(RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp), dark)
