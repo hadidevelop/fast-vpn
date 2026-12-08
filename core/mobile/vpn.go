@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
+	"github.com/armanlife/arman-vpn-client/core/internal/masque"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstack"
 	"github.com/armanlife/arman-vpn-client/core/internal/service"
 	"github.com/armanlife/arman-vpn-client/core/internal/tun"
@@ -25,12 +26,23 @@ import (
 // The phone's VPN: Android's TUN file descriptor goes into the gVisor stack
 // (internal/netstack) in this process, and each flow goes to Mozilla's proxy
 // through the daemon (Firefox mode) or through WARP's WireGuard tunnel (WARP
-// mode). The app passes the descriptor over a Unix socket (fdpass.go).
+// mode, or over MASQUE in MASQUE mode). Auto tries MASQUE, then WARP, then
+// Firefox. The app passes the descriptor over a Unix socket (fdpass.go).
 
 // Modes.
 const (
 	ModeFirefox = "firefox"
 	ModeWarp    = "warp"
+	ModeMasque  = "masque"
+	ModeAuto    = "auto"
+)
+
+// How long each step may take to connect.
+const (
+	warpConnectTime   = 90 * time.Second
+	masqueConnectTime = 80 * time.Second
+	autoMasqueTime    = 55 * time.Second
+	autoWarpTime      = 35 * time.Second
 )
 
 // VPN states.
@@ -62,14 +74,35 @@ func warpFor(dir string) *wgwarp.Engine {
 	return warpEngine
 }
 
+var (
+	masqueOnce   sync.Once
+	masqueEngine *masque.Engine
+)
+
+// masqueFor is the MASQUE engine, its identity in the data folder.
+func masqueFor(dir string) *masque.Engine {
+	masqueOnce.Do(func() {
+		masqueEngine = &masque.Engine{Dir: filepath.Join(dir, "masque"), Small: netstack.SmallDevice()}
+	})
+	return masqueEngine
+}
+
+// tunnelDialer is a WARP or MASQUE tunnel.
+type tunnelDialer interface {
+	DialTCP(ctx context.Context, dst netip.AddrPort) (net.Conn, error)
+	DialUDP(dst netip.AddrPort) (net.Conn, error)
+}
+
 type vpnSession struct {
 	mode    string
+	auto    bool
 	fd      int
 	file    *os.File
 	stack   *netstack.Stack
 	traffic netstack.Traffic
 	fake    *tun.FakeDNS
 	warp    *wgwarp.Engine
+	masque  *masque.Engine
 	ctx     context.Context
 	cancel  context.CancelFunc
 	started time.Time
@@ -103,15 +136,23 @@ func daemon() *service.Daemon {
 	return running
 }
 
-// StartVPN runs the VPN on fd (which it then owns) in mode. In WARP mode
-// it returns once WARP is connected or failed; in Firefox mode once the
-// stack runs (the proxy connects on the first flow).
+// StartVPN runs the VPN on fd (which it then owns) in mode.
 func StartVPN(fd int, mtu int, mode string) error {
+	return startVPN(fd, tunRequest{Mode: mode, MTU: mtu, Firefox: true})
+}
+
+// startVPN runs the VPN as the app asked. In WARP, MASQUE and Auto it
+// returns once a tunnel is connected or every way failed; in Firefox mode
+// once the stack runs (the proxy connects on the first flow).
+func startVPN(fd int, req tunRequest) error {
+	mode, mtu := req.Mode, req.MTU
 	if !netstack.Available {
 		_ = closeFD(fd)
 		return errors.New("this build has no TUN stack (with_gvisor)")
 	}
-	if mode != ModeWarp {
+	switch mode {
+	case ModeWarp, ModeMasque, ModeAuto:
+	default:
 		mode = ModeFirefox
 	}
 	d := daemon()
@@ -124,22 +165,20 @@ func StartVPN(fd int, mtu int, mode string) error {
 	s := &vpnSession{mode: mode, fd: fd, ctx: ctx, cancel: cancel, started: time.Now()}
 	s.file = os.NewFile(uintptr(fd), "tun")
 	s.setState(StateConnecting, "")
-	var h netstack.Handler
-	switch mode {
-	case ModeWarp:
-		s.warp = warpFor(runDir)
-		cctx, ccancel := context.WithTimeout(ctx, 90*time.Second)
-		err := s.warp.Connect(cctx)
-		ccancel()
-		if err != nil {
+	if req.Masque != nil {
+		if err := masqueFor(runDir).SetOptions(*req.Masque); err != nil {
 			cancel()
 			_ = s.file.Close()
 			return err
 		}
-		h = &warpHandler{s: s}
-	default:
-		s.fake = tun.NewMobileFakeDNS()
-		d.Connect()
+	}
+	if err := s.connect(d, req.Firefox); err != nil {
+		cancel()
+		_ = s.file.Close()
+		return err
+	}
+	var h netstack.Handler = &tunnelHandler{s: s}
+	if s.mode == ModeFirefox {
 		h = &firefoxHandler{s: s}
 	}
 	if mtu <= 0 {
@@ -154,9 +193,7 @@ func StartVPN(fd int, mtu int, mode string) error {
 	})
 	if err != nil {
 		cancel()
-		if s.warp != nil {
-			s.warp.Close()
-		}
+		s.closeTunnels()
 		_ = s.file.Close()
 		return err
 	}
@@ -165,7 +202,7 @@ func StartVPN(fd int, mtu int, mode string) error {
 	vpnCur = s
 	vpnMu.Unlock()
 	go s.monitor()
-	logx.Info("VPN started mode=%s mtu=%d", mode, mtu)
+	logx.Info("VPN started mode=%s auto=%t mtu=%d", s.mode, s.auto, mtu)
 	return nil
 }
 
@@ -182,11 +219,99 @@ func StopVPN() {
 	if s.stack != nil {
 		s.stack.Close()
 	}
+	s.closeTunnels()
+	_ = s.file.Close()
+	logx.Info("VPN stopped mode=%s", s.mode)
+}
+
+// connect brings up the session's path. Auto tries MASQUE (HTTP/2 on
+// IPv6, HTTP/2 on IPv4 with another name, HTTP/3), then WARP over
+// WireGuard, then Firefox when an account is there, and keeps the first
+// that works as the session's mode.
+func (s *vpnSession) connect(d *service.Daemon, firefox bool) error {
+	switch s.mode {
+	case ModeWarp:
+		return s.connectWarp(warpConnectTime)
+	case ModeMasque:
+		return s.connectMasque(masqueConnectTime, nil)
+	case ModeAuto:
+		s.auto = true
+		h2, h3 := masque.AutoAttempts(masqueFor(runDir).Options().SNI)
+		errM := s.connectMasque(autoMasqueTime, append(h2, h3...))
+		if errM == nil {
+			s.mode = ModeMasque
+			return nil
+		}
+		if s.ctx.Err() != nil {
+			return errM
+		}
+		errW := s.connectWarp(autoWarpTime)
+		if errW == nil {
+			s.mode = ModeWarp
+			return nil
+		}
+		if !firefox || s.ctx.Err() != nil {
+			return fmt.Errorf("MASQUE: %v; WARP: %v", errM, errW)
+		}
+		logx.Info("VPN auto: MASQUE and WARP failed, using Firefox")
+		s.mode = ModeFirefox
+	}
+	s.fake = tun.NewMobileFakeDNS()
+	d.Connect()
+	return nil
+}
+
+func (s *vpnSession) connectWarp(limit time.Duration) error {
+	e := warpFor(runDir)
+	ctx, cancel := context.WithTimeout(s.ctx, limit)
+	defer cancel()
+	if err := e.Connect(ctx); err != nil {
+		return err
+	}
+	s.warp = e
+	return nil
+}
+
+func (s *vpnSession) connectMasque(limit time.Duration, attempts []masque.Attempt) error {
+	e := masqueFor(runDir)
+	ctx, cancel := context.WithTimeout(s.ctx, limit)
+	defer cancel()
+	var err error
+	if attempts != nil {
+		err = e.ConnectWith(ctx, attempts)
+	} else {
+		err = e.Connect(ctx)
+	}
+	if err != nil {
+		e.Close()
+		return err
+	}
+	s.masque = e
+	return nil
+}
+
+func (s *vpnSession) closeTunnels() {
 	if s.warp != nil {
 		s.warp.Close()
 	}
-	_ = s.file.Close()
-	logx.Info("VPN stopped mode=%s", s.mode)
+	if s.masque != nil {
+		s.masque.Close()
+	}
+}
+
+// tunnel is the connected WARP or MASQUE tunnel, or nil.
+func (s *vpnSession) tunnel() tunnelDialer {
+	switch {
+	case s.mode == ModeWarp && s.warp != nil:
+		if t := s.warp.Tunnel(); t != nil {
+			return t
+		}
+	case s.mode == ModeMasque && s.masque != nil:
+		if t := s.masque.Tunnel(); t != nil {
+			return t
+		}
+	}
+	return nil
 }
 
 func currentVPN() *vpnSession {
@@ -250,6 +375,12 @@ func (s *vpnSession) reconnect() {
 				s.setState(StateReconnecting, err.Error())
 			}
 		}
+	case ModeMasque:
+		ctx, cancel := context.WithTimeout(s.ctx, masqueConnectTime)
+		defer cancel()
+		if err := s.masque.Connect(ctx); err != nil {
+			s.setState(StateReconnecting, err.Error())
+		}
 	default:
 		if d := daemon(); d != nil {
 			if !d.IsOn() {
@@ -277,10 +408,10 @@ func (s *vpnSession) probe() (int64, error) {
 	var c net.Conn
 	var err error
 	switch s.mode {
-	case ModeWarp:
-		t := s.warp.Tunnel()
+	case ModeWarp, ModeMasque:
+		t := s.tunnel()
 		if t == nil {
-			return 0, errors.New("WARP is not connected")
+			return 0, errTunnelDown
 		}
 		c, err = t.DialTCP(ctx, netip.MustParseAddrPort(probeAddr))
 	default:
@@ -316,6 +447,7 @@ func (s *vpnSession) probe() (int64, error) {
 // VPNStatus is the VPN's state for the app.
 type VPNStatus struct {
 	Mode      string `json:"mode"`
+	Auto      bool   `json:"auto,omitempty"`
 	State     string `json:"state"`
 	Error     string `json:"error,omitempty"`
 	PingMS    int64  `json:"ping_ms"`
@@ -334,7 +466,7 @@ func Status() VPNStatus {
 	}
 	st, msg := s.stateText()
 	return VPNStatus{
-		Mode: s.mode, State: st, Error: msg, PingMS: s.ping.Load(),
+		Mode: s.mode, Auto: s.auto, State: st, Error: msg, PingMS: s.ping.Load(),
 		Down: s.down.Load(), Up: s.up.Load(),
 		TotalDown: s.traffic.Down.Load(), TotalUp: s.traffic.Up.Load(),
 		Since: s.started.Unix(),
@@ -372,23 +504,24 @@ func (h *firefoxHandler) DialUDP(_ context.Context, src, dst netip.AddrPort) (ne
 
 func (h *firefoxHandler) DNS(q []byte) ([]byte, error) { return h.s.fake.Answer(q) }
 
-// warpHandler carries flows through WARP; DNS goes through it as UDP.
-type warpHandler struct{ s *vpnSession }
+// tunnelHandler carries flows through WARP or MASQUE; DNS goes through
+// the tunnel as UDP.
+type tunnelHandler struct{ s *vpnSession }
 
-var errWarpDown = errors.New("WARP is not connected")
+var errTunnelDown = errors.New("the tunnel is not connected")
 
-func (h *warpHandler) DialTCP(ctx context.Context, _, dst netip.AddrPort) (net.Conn, error) {
-	t := h.s.warp.Tunnel()
+func (h *tunnelHandler) DialTCP(ctx context.Context, _, dst netip.AddrPort) (net.Conn, error) {
+	t := h.s.tunnel()
 	if t == nil {
-		return nil, errWarpDown
+		return nil, errTunnelDown
 	}
 	return t.DialTCP(ctx, dst)
 }
 
-func (h *warpHandler) DialUDP(_ context.Context, _, dst netip.AddrPort) (netstack.PacketConn, error) {
-	t := h.s.warp.Tunnel()
+func (h *tunnelHandler) DialUDP(_ context.Context, _, dst netip.AddrPort) (netstack.PacketConn, error) {
+	t := h.s.tunnel()
 	if t == nil {
-		return nil, errWarpDown
+		return nil, errTunnelDown
 	}
 	c, err := t.DialUDP(dst)
 	if err != nil {
@@ -397,7 +530,7 @@ func (h *warpHandler) DialUDP(_ context.Context, _, dst netip.AddrPort) (netstac
 	return connPacket{c}, nil
 }
 
-func (h *warpHandler) DNS([]byte) ([]byte, error) { return nil, netstack.ErrNoDNS }
+func (h *tunnelHandler) DNS([]byte) ([]byte, error) { return nil, netstack.ErrNoDNS }
 
 type connPacket struct{ net.Conn }
 
@@ -407,25 +540,27 @@ func (c connPacket) WritePacket(p []byte) error {
 	return err
 }
 
-// warpResolver looks names up through WARP, for shared connections.
-func warpResolver(e *wgwarp.Engine) *net.Resolver {
+// tunnelResolver looks names up through the session's tunnel, for shared
+// connections.
+func tunnelResolver(s *vpnSession) *net.Resolver {
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			t := e.Tunnel()
+			t := s.tunnel()
 			if t == nil {
-				return nil, errWarpDown
+				return nil, errTunnelDown
 			}
 			return t.DialUDP(netip.MustParseAddrPort("1.1.1.1:53"))
 		},
 	}
 }
 
-// dialWarp connects to host:port through WARP, looking the name up there.
-func dialWarp(ctx context.Context, e *wgwarp.Engine, target string) (net.Conn, error) {
-	t := e.Tunnel()
+// dialTunnel connects to host:port through the session's tunnel, looking
+// the name up there.
+func dialTunnel(ctx context.Context, s *vpnSession, target string) (net.Conn, error) {
+	t := s.tunnel()
 	if t == nil {
-		return nil, errWarpDown
+		return nil, errTunnelDown
 	}
 	host, port, err := net.SplitHostPort(target)
 	if err != nil {
@@ -433,9 +568,9 @@ func dialWarp(ctx context.Context, e *wgwarp.Engine, target string) (net.Conn, e
 	}
 	ap, err := netip.ParseAddrPort(target)
 	if err != nil {
-		addrs, err := warpResolver(e).LookupNetIP(ctx, "ip4", host)
+		addrs, err := tunnelResolver(s).LookupNetIP(ctx, "ip4", host)
 		if err != nil || len(addrs) == 0 {
-			return nil, fmt.Errorf("looking up %s through WARP failed", host)
+			return nil, fmt.Errorf("looking up %s through the tunnel failed", host)
 		}
 		ap, err = netip.ParseAddrPort(net.JoinHostPort(addrs[0].String(), port))
 		if err != nil {

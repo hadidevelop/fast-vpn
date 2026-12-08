@@ -86,6 +86,9 @@ func registerAPI() {
 	service.HandleAPI("GET /api/mobile/warp", func(w http.ResponseWriter, r *http.Request) {
 		service.WriteJSON(w, http.StatusOK, warpFor(runDir).Status())
 	})
+	service.HandleAPI("GET /api/mobile/masque", func(w http.ResponseWriter, r *http.Request) {
+		service.WriteJSON(w, http.StatusOK, masqueFor(runDir).Status())
+	})
 	service.HandleAPI("POST /api/mobile/warp/scan", handleWarpScan)
 	service.HandleAPI("POST /api/mobile/warp/license", handleWarpLicense)
 	service.HandleAPI("POST /api/mobile/warp/endpoint", handleWarpEndpoint)
@@ -222,8 +225,8 @@ func stopShare() {
 // dialShared carries a shared device's connection the way the VPN's mode
 // does.
 func dialShared(ctx context.Context, target, client string) (net.Conn, error) {
-	if s := currentVPN(); s != nil && s.mode == ModeWarp {
-		return dialWarp(ctx, s.warp, target)
+	if s := currentVPN(); s != nil && (s.mode == ModeWarp || s.mode == ModeMasque) {
+		return dialTunnel(ctx, s, target)
 	}
 	d := daemon()
 	if d == nil {

@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
+	"github.com/armanlife/arman-vpn-client/core/internal/masque"
 )
 
 // The app hands over the TUN descriptor on a Unix socket in the data
@@ -23,6 +24,10 @@ const tunSocket = "tun.sock"
 type tunRequest struct {
 	Mode string `json:"mode"`
 	MTU  int    `json:"mtu"`
+	// Masque carries the MASQUE settings (MASQUE and Auto).
+	Masque *masque.Options `json:"masque,omitempty"`
+	// Firefox lets Auto fall back to Firefox (an account is signed in).
+	Firefox bool `json:"firefox"`
 }
 
 type tunReply struct {
@@ -70,7 +75,7 @@ func serveTunConn(c *net.UnixConn) {
 	if err == nil {
 		var req tunRequest
 		if err = json.Unmarshal(line, &req); err == nil {
-			err = StartVPN(fd, req.MTU, req.Mode)
+			err = startVPN(fd, req)
 		} else {
 			_ = closeFD(fd)
 		}
