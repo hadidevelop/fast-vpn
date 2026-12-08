@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the Go core for Android into app/src/main/jniLibs/<abi>/libfastcore.so.
+# Builds the Go core (with the gVisor TUN stack) for Android into
+# app/src/main/jniLibs/<abi>/libfastcore.so.
 #   ANDROID_NDK_HOME=/path/to/ndk scripts/build-core.sh [abi ...]
 # HOST_CLANG=1 uses the system clang with the NDK sysroot (for hosts without NDK binaries).
 set -euo pipefail
@@ -9,7 +10,7 @@ out="$here/app/src/main/jniLibs"
 api=24
 version="${CORE_VERSION:-0.0.0-fastvpn}"
 abis=("$@")
-[ ${#abis[@]} -eq 0 ] && abis=(arm64-v8a armeabi-v7a x86_64 x86)
+[ ${#abis[@]} -eq 0 ] && abis=(armeabi-v7a arm64-v8a x86_64)
 
 ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-}}}"
 [ -n "$ndk" ] || { echo "set ANDROID_NDK_HOME" >&2; exit 1; }
@@ -37,7 +38,7 @@ for abi in "${abis[@]}"; do
     # 16 KB pages (Android 15+).
     CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
     CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM="$goarm" CC="$cc" \
-      go build -trimpath -buildvcs=false \
+      go build -trimpath -buildvcs=false -tags with_gvisor \
         -ldflags "-s -w -X github.com/armanlife/arman-vpn-client/core/internal/version.Current=$version" \
         -o "$out/$abi/libfastcore.so" ./cmd/fastvpn-core
   )

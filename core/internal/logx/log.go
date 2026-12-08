@@ -77,11 +77,15 @@ func Email(name string) string {
 }
 
 func Target(target string) string {
-	if Verbose.Load() {
+	if Verbose.Load() && !NoTargets.Load() {
 		return target
 	}
 	return "<redacted; use -verbose>"
 }
+
+// NoTargets keeps destinations out of the log even when it is verbose; the
+// phone app sets it, as a VPN must not keep a list of where its user went.
+var NoTargets atomic.Bool
 
 func Err(err error) string {
 	if err == nil {

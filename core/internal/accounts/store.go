@@ -251,7 +251,7 @@ func (s *Store) Credentials(id string) (*fxa.SavedTokens, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := os.ReadFile(filepath.Join(s.dir, id, credentialsFileName))
+	data, err := readSealed(filepath.Join(s.dir, id, credentialsFileName))
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +332,7 @@ func (s *Store) readAccountLocked(id string) (Account, error) {
 	if err := validID(id); err != nil {
 		return Account{}, err
 	}
-	data, err := os.ReadFile(filepath.Join(s.dir, id, accountFileName))
+	data, err := readSealed(filepath.Join(s.dir, id, accountFileName))
 	if err != nil {
 		return Account{}, err
 	}
@@ -363,7 +363,7 @@ func (s *Store) writeAccountLocked(acc Account) error {
 	if err != nil {
 		return err
 	}
-	return securefile.WritePrivate(filepath.Join(s.dir, acc.ID, accountFileName), append(data, '\n'))
+	return writeSealed(filepath.Join(s.dir, acc.ID, accountFileName), append(data, '\n'))
 }
 
 // writeCredentialsLocked replaces the tokens and keeps the stored password.

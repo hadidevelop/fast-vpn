@@ -39,11 +39,11 @@ func TestExtraRootsAreGlobalSignR46AndE46(t *testing.T) {
 	}
 }
 
-func TestCertDirsPreferTheUpdatableStore(t *testing.T) {
-	if got := certDirs(true); got != apexCerts+":"+userCerts {
+func TestCertDirsSkipUserRoots(t *testing.T) {
+	if got := certDirs(true); got != apexCerts {
 		t.Fatal(got)
 	}
-	if got := certDirs(false); got != systemCerts+":"+userCerts {
+	if got := certDirs(false); got != systemCerts {
 		t.Fatal(got)
 	}
 }

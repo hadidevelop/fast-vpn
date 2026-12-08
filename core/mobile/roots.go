@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 )
 
 // extraRoots are root CAs the upstream servers chain to (GlobalSign Root
@@ -20,7 +19,6 @@ const (
 	// in place of the system one when present. Go reads only the latter.
 	apexCerts   = "/apex/com.android.conscrypt/cacerts"
 	systemCerts = "/system/etc/security/cacerts"
-	userCerts   = "/data/misc/keychain/certs-added"
 )
 
 // useAndroidRoots points Go's certificate verification at the roots Android
@@ -44,13 +42,12 @@ func useAndroidRoots(dataDir string) error {
 	return os.Setenv("SSL_CERT_FILE", file)
 }
 
-// certDirs lists the directories Android trusts, as SSL_CERT_DIR wants
-// them: the updatable store when it exists, else the system one, and the
-// roots the user added.
+// certDirs is the system's store, as SSL_CERT_DIR wants it: the updatable
+// one when it exists, else the system one. Roots the user installed are
+// not trusted: one would let whoever installed it read the traffic.
 func certDirs(apex bool) string {
-	store := systemCerts
 	if apex {
-		store = apexCerts
+		return apexCerts
 	}
-	return strings.Join([]string{store, userCerts}, ":")
+	return systemCerts
 }

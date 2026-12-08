@@ -246,3 +246,7 @@ func (f *FakeDNS) ServeStream(rw io.ReadWriter) error {
 		}
 	}
 }
+
+// NewMobileFakeDNS is the phone VPN's: the whole range but its first four
+// addresses, with no fixed answers.
+func NewMobileFakeDNS() *FakeDNS { return newFakeDNS(4, 1<<(32-fakeRange.Bits())) }

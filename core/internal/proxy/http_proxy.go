@@ -107,6 +107,10 @@ func (s *SOCKSServer) serveHTTP(client *bufferedConn, clientAddr string, start t
 // openTarget opens a tunnel to target for a SOCKS5 or HTTP client, lists
 // it (Conns), and notes and logs a port Mozilla's proxy refuses, and a loop.
 func (s *SOCKSServer) openTarget(client net.Conn, target, clientAddr, inbound string) (net.Conn, error) {
+	return s.openTargetFor(clientAffinityKey(client.RemoteAddr()), target, clientAddr, inbound)
+}
+
+func (s *SOCKSServer) openTargetFor(clientKey, target, clientAddr, inbound string) (net.Conn, error) {
 	tracked := s.Conns.begin(inbound, clientAddr, target)
 	if egress.OwnDial(target) {
 		if loop, warn := loops.note(target, time.Now()); loop {
@@ -120,7 +124,7 @@ func (s *SOCKSServer) openTarget(client net.Conn, target, clientAddr, inbound st
 	var conn net.Conn
 	var err error
 	if affinityUpstream, ok := s.upstream.(clientAffinityTunnelOpener); ok {
-		conn, err = affinityUpstream.OpenTunnelForClient(target, clientAffinityKey(client.RemoteAddr()))
+		conn, err = affinityUpstream.OpenTunnelForClient(target, clientKey)
 	} else {
 		conn, err = s.upstream.OpenTunnel(target)
 	}
