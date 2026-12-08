@@ -2,9 +2,8 @@ name: Build APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
     tags: [ 'v*' ]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -15,17 +14,30 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  LIBV2RAY_TAG: v26.12.2
-  LIBV2RAY_SHA256: dbee918663f4f84d647de39858a0432af0d0f06de8df52145fe4c60e5fd2d9c2
+  GO_VERSION: '1.27.4'
   GRADLE_VERSION: '9.9.3'
   NDK_VERSION: '27.2.12479018'
-  UPDATE_GEO_FILES: 'false'
+  ABIS: 'armeabi-v7a arm64-v8a x86_64'
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      - name: Check signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$KEYSTORE_BASE64" ] || missing="$missing KEYSTORE_BASE64"
+          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing KEYSTORE_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (KEY_ALIAS and KEY_PASSWORD are optional). Run the 'Make signing key' workflow or add them in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          echo "Signing secrets present."
+
       - name: Checkout
         uses: actions/checkout@v7
 
@@ -35,10 +47,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Go (version from core/go.mod)
+      - name: Set up Go ${{ env.GO_VERSION }}
         uses: actions/setup-go@v7
         with:
-          go-version-file: core/go.mod
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: false
           cache-dependency-path: core/go.sum
 
       - name: Set up Gradle ${{ env.GRADLE_VERSION }}
@@ -54,89 +67,87 @@ jobs:
 
       - name: Version
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION_NAME="${GITHUB_REF_NAME#v}"; else VERSION_NAME="3.0.${GITHUB_RUN_NUMBER}"; fi
+          go version
+          VERSION_NAME=$(sed -n 's/^val appVersionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          [ -n "$VERSION_NAME" ] || { echo "::error::no appVersionName in app/build.gradle.kts"; exit 1; }
+          if [[ "$GITHUB_REF" == refs/tags/v* ]] && [ "${GITHUB_REF_NAME#v}" != "$VERSION_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match versionName $VERSION_NAME"
+            exit 1
+          fi
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
-          echo "VERSION_CODE=$(( GITHUB_RUN_NUMBER + 1000 ))" >> "$GITHUB_ENV"
 
       - name: Test core (host)
         working-directory: core
         run: |
-          go vet ./cmd/fastvpn-core ./mobile
-          go build -o /tmp/fastvpn-core ./cmd/fastvpn-core
+          go vet -tags with_gvisor ./...
+          go test -tags with_gvisor ./...
 
       - name: Build core for Android
         env:
           CORE_VERSION: ${{ env.VERSION_NAME }}
-        run: bash scripts/build-core.sh
+        run: bash scripts/build-core.sh $ABIS
 
-      - name: Download libv2ray.aar ${{ env.LIBV2RAY_TAG }}
-        run: |
-          mkdir -p app/libs
-          if ! echo "${LIBV2RAY_SHA256}  app/libs/libv2ray.aar" | sha256sum -c - 2>/dev/null; then
-            curl -fsSL --retry 3 -o app/libs/libv2ray.aar \
-              "https://github.com/2dust/AndroidLibXrayLite/releases/download/${LIBV2RAY_TAG}/libv2ray.aar"
-            echo "${LIBV2RAY_SHA256}  app/libs/libv2ray.aar" | sha256sum -c -
-          fi
-
-      - name: Download newest geo files (optional)
-        if: env.UPDATE_GEO_FILES == 'true'
-        run: |
-          base=https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download
-          mkdir -p app/src/main/assets
-          curl -fsSL --retry 3 -o app/src/main/assets/geoip.dat   "$base/geoip.dat"
-          curl -fsSL --retry 3 -o app/src/main/assets/geosite.dat "$base/geosite.dat"
-
-      - name: Build release APKs
+      - name: Lint and build signed release APKs
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           FASTVPN_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           FASTVPN_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           FASTVPN_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/release.jks"
-            export FASTVPN_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
-            [ -n "$FASTVPN_KEY_ALIAS" ] || export FASTVPN_KEY_ALIAS=fastvpn
-            [ -n "$FASTVPN_KEY_PASSWORD" ] || export FASTVPN_KEY_PASSWORD="$FASTVPN_KEYSTORE_PASSWORD"
-            echo "Signing with the release key."
-          else
-            echo "::warning::No KEYSTORE_BASE64 secret, using the debug key."
-          fi
-          gradle --no-daemon --stacktrace assembleRelease \
-            -PappVersionName="$VERSION_NAME" -PappVersionCode="$VERSION_CODE"
-          rm -f "$RUNNER_TEMP/release.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/release.jks"
+          export FASTVPN_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
+          gradle --no-daemon --stacktrace lint assembleRelease
 
-      - name: Show signing certificate
-        run: |
-          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          "$apksigner" verify --print-certs app/build/outputs/apk/release/*universal*.apk | grep -E "Signer #1 certificate (DN|SHA-256)"
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results*.*
+          if-no-files-found: ignore
 
-      - name: Check native libs
-        run: |
-          apk=$(ls app/build/outputs/apk/release/*universal*.apk | head -1)
-          unzip -l "$apk" | grep -E 'lib/arm64-v8a/(libfastcore|libgojni)\.so'
-          test "$(unzip -l "$apk" | grep -c 'libfastcore.so')" -ge 3
-
-      - name: Collect APKs
+      - name: Collect APKs and source
         run: |
           mkdir -p dist
           for f in app/build/outputs/apk/release/*.apk; do
             abi=$(basename "$f" .apk | sed -e 's/^app-//' -e 's/-release$//')
             cp "$f" "dist/FastVPN-${VERSION_NAME}-${abi}.apk"
           done
+          git archive --format=tar.gz --prefix="fast-vpn-${VERSION_NAME}/" -o "dist/fast-vpn-${VERSION_NAME}-source.tar.gz" HEAD
           ls -la dist
+
+      - name: Verify signatures
+        run: |
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          for apk in dist/*.apk; do
+            echo "== $(basename "$apk")"
+            out=$("$apksigner" verify --print-certs -v "$apk")
+            echo "$out" | grep -E "^Verified using v[123] scheme|Signer #1 certificate (DN|SHA-256)"
+            for v in 1 2 3; do
+              echo "$out" | grep -q "^Verified using v$v scheme.*: true" || { echo "::error::$apk is not signed with v$v"; exit 1; }
+            done
+            unzip -l "$apk" | grep -q 'libfastcore.so' || { echo "::error::$apk has no core"; exit 1; }
+          done
+          sha256sum dist/*
 
       - name: Upload APKs as workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: FastVPN-${{ env.VERSION_NAME }}
-          path: dist/*.apk
+          path: |
+            dist/*.apk
+            dist/*.tar.gz
           if-no-files-found: error
 
-      - name: Attach APKs to GitHub Release
+      - name: Create release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/*.apk
+          name: Fast VPN ${{ env.VERSION_NAME }}
+          files: |
+            dist/FastVPN-${{ env.VERSION_NAME }}-universal.apk
+            dist/FastVPN-${{ env.VERSION_NAME }}-armeabi-v7a.apk
+            dist/fast-vpn-${{ env.VERSION_NAME }}-source.tar.gz
           generate_release_notes: true
           fail_on_unmatched_files: true

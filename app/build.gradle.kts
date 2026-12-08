@@ -5,12 +5,19 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// CI passes -PappVersionName / -PappVersionCode.
-val appVersionName = (project.findProperty("appVersionName") as String?) ?: "3.0.0"
-val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1000
+val appVersionName = "3.1.0"
+val appVersionCode = 1001
 
-// Release key from the environment; falls back to the debug key.
-val releaseStore = System.getenv("FASTVPN_KEYSTORE_FILE")?.takeIf { it.isNotBlank() && file(it).exists() }
+// Where the GPL source of this version is published.
+val sourceUrl = "https://github.com/hadidevelop/fast-vpn/releases"
+
+// Release key from the environment only. Without it a release build fails;
+// there is no fallback to the debug key.
+val releaseStore = System.getenv("FASTVPN_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+val wantsRelease = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+if (wantsRelease && (releaseStore == null || !file(releaseStore).exists() || System.getenv("FASTVPN_KEYSTORE_PASSWORD").isNullOrEmpty())) {
+    throw GradleException("Release signing needs FASTVPN_KEYSTORE_FILE and FASTVPN_KEYSTORE_PASSWORD")
+}
 
 android {
     namespace = "com.fastvpn.app"
@@ -23,21 +30,17 @@ android {
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
+        buildConfigField("String", "SOURCE_URL", "\"$sourceUrl\"")
     }
 
     signingConfigs {
-        // v1 + v2 + v3: some OEM installers are picky about v2-only APKs.
-        getByName("debug") {
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
-        }
         if (releaseStore != null) {
             create("release") {
                 storeFile = file(releaseStore)
                 storePassword = System.getenv("FASTVPN_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("FASTVPN_KEY_ALIAS") ?: "fastvpn"
-                keyPassword = System.getenv("FASTVPN_KEY_PASSWORD") ?: System.getenv("FASTVPN_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("FASTVPN_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "fastvpn"
+                keyPassword = System.getenv("FASTVPN_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: System.getenv("FASTVPN_KEYSTORE_PASSWORD")
+                // v1 + v2 + v3: some OEM installers on old Android still want v1.
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
@@ -47,11 +50,11 @@ android {
 
     buildTypes {
         release {
-            // No R8: gomobile JNI bindings are looked up by name.
+            // No R8: the WebView bridge and JSON keys are looked up by name.
             isMinifyEnabled = false
             isShrinkResources = false
             isDebuggable = false
-            signingConfig = if (releaseStore != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            if (releaseStore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -59,7 +62,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            include("armeabi-v7a", "arm64-v8a", "x86_64")
             isUniversalApk = true
         }
     }
@@ -84,6 +87,8 @@ android {
     lint {
         checkReleaseBuilds = false
         abortOnError = true
+        // Newer library versions are not a build error.
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
     }
 }
 
@@ -102,11 +107,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("androidx.webkit:webkit:1.17.1")
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-core")
 }
