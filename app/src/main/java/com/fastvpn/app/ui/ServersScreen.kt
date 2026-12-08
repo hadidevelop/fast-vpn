@@ -31,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -59,23 +59,21 @@ import com.fastvpn.app.R
 @Composable
 fun ServersScreen(vm: MainViewModel, onBack: () -> Unit, onSignIn: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val extra = LocalExtra.current
     val firefox = settings.mode == ConnectionMode.FIREFOX
     val masque = settings.mode == ConnectionMode.MASQUE
     val busy by (if (firefox) vm.pinging else vm.scanning).collectAsStateWithLifecycle()
 
     LaunchedEffect(firefox) { if (firefox) vm.refreshMozilla() else vm.refreshWarp() }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(extra.bgTop, extra.bgBottom)))
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Sym(Ic.back, description = stringResource(R.string.back)) }
-            Text(
+    Box(Modifier.fillMaxSize()) {
+        PageBackground()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            GlassTopBar(
                 stringResource(
                     when {
                         firefox -> R.string.choose_location
@@ -83,23 +81,29 @@ fun ServersScreen(vm: MainViewModel, onBack: () -> Unit, onSignIn: () -> Unit) {
                         else -> R.string.warp_servers
                     },
                 ),
-                style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
-            )
-            if (masque) {
-                // Nothing to scan: the core scans MASQUE gateways when it connects.
-            } else if (busy) {
-                CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), strokeWidth = 2.dp)
-            } else {
-                IconButton(onClick = { if (firefox) vm.pingLocations() else vm.scanWarp() }) {
-                    Sym(Ic.refresh, description = stringResource(if (firefox) R.string.test_ping else R.string.warp_scan))
+                onBack,
+            ) {
+                if (masque) {
+                    // Nothing to scan: the core scans MASQUE gateways when it connects.
+                } else if (busy) {
+                    CircularProgressIndicator(Modifier.padding(11.dp).size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    IconButton(onClick = { if (firefox) vm.pingLocations() else vm.scanWarp() }) {
+                        Sym(Ic.refresh, description = stringResource(if (firefox) R.string.test_ping else R.string.warp_scan))
+                    }
                 }
             }
-        }
-        AnimatedVisibility(busy, enter = fadeIn(), exit = fadeOut()) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        when {
-            firefox -> MozillaList(vm, settings.mozLocation, onSignIn)
-            masque -> MasqueList(vm, settings.masqueSni)
-            else -> WarpList(vm, settings.warpEndpoint)
+            AnimatedVisibility(busy, enter = fadeIn(), exit = fadeOut()) {
+                LinearProgressIndicator(
+                    Modifier.fillMaxWidth().padding(horizontal = 28.dp).clip(RoundedCornerShape(50)),
+                    trackColor = Color.Transparent,
+                )
+            }
+            when {
+                firefox -> MozillaList(vm, settings.mozLocation, onSignIn)
+                masque -> MasqueList(vm, settings.masqueSni)
+                else -> WarpList(vm, settings.warpEndpoint)
+            }
         }
     }
 }
@@ -107,6 +111,7 @@ fun ServersScreen(vm: MainViewModel, onBack: () -> Unit, onSignIn: () -> Unit) {
 @Composable
 private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Unit) {
     val context = LocalContext.current
+    val extra = LocalExtra.current
     val locations by vm.locations.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val loaded by vm.accountsLoaded.collectAsStateWithLifecycle()
@@ -143,11 +148,16 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         item {
             OutlinedTextField(
-                query, { query = it }, Modifier.fillMaxWidth(),
+                query, { query = it },
+                Modifier.fillMaxWidth().glass(RoundedCornerShape(50), extra.dark),
                 placeholder = { Text(stringResource(R.string.search)) },
                 leadingIcon = { Sym(Ic.search, size = 20.dp) },
-                singleLine = true, shape = RoundedCornerShape(16.dp),
+                singleLine = true, shape = RoundedCornerShape(50),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                ),
             )
             Spacer(Modifier.height(12.dp))
             ServerRow(
@@ -234,8 +244,9 @@ private fun ServerRow(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val dark = LocalExtra.current.dark
     val bg by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else Color.Transparent,
         spring(stiffness = Spring.StiffnessMediumLow), label = "rowBg",
     )
     val scale by animateFloatAsState(if (selected) 1f else 0.985f, springSoft, label = "rowScale")
@@ -244,7 +255,7 @@ private fun ServerRow(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(18.dp))
+            .glass(RoundedCornerShape(22.dp), dark)
             .background(bg)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -274,7 +285,7 @@ private fun ServerRow(
             Spacer(Modifier.width(8.dp))
             Sym(Ic.checkCircle, tint = MaterialTheme.colorScheme.primary, size = 22.dp)
         } else {
-            Spacer(Modifier.width(30.dp).background(Color.Transparent))
+            Spacer(Modifier.width(30.dp))
         }
     }
 }

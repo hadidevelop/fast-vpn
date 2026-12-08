@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -232,8 +231,7 @@ fun SettingsScreen(
             if (accounts.isEmpty()) {
                 Row2(Ic.account, stringResource(R.string.no_accounts))
             }
-            accounts.forEachIndexed { i, a ->
-                if (i > 0) HorizontalDivider(color = LocalExtra.current.cardBorder)
+            accounts.forEach { a ->
                 AccountItem(a, vm)
             }
             NavRow(Ic.add, stringResource(R.string.add_account), onClick = onAddAccount)

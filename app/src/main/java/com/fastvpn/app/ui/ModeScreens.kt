@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -148,7 +147,6 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
             PickRow(stringResource(R.string.xray_best), stringResource(R.string.xray_best_hint), s.xrayPick.isEmpty()) { vm.pickXray("") }
             val sorted = s.xrayConfigs.sortedWith(compareBy<XrayConfig> { c -> results[c.link]?.ping?.let { if (it > 0) it else Long.MAX_VALUE - 1 } ?: Long.MAX_VALUE })
             sorted.take(150).forEach { c ->
-                HorizontalDivider(color = LocalExtra.current.cardBorder)
                 val r = results[c.link]
                 val detail = listOf(
                     c.protocol.uppercase(),
@@ -226,7 +224,6 @@ fun TorScreen(vm: MainViewModel, onBack: () -> Unit) {
                     Text(stringResource(R.string.apply))
                 }
             }
-            HorizontalDivider(color = LocalExtra.current.cardBorder)
             Row2(Ic.sync, stringResource(R.string.tor_fetch), stringResource(R.string.tor_fetch_hint, fetched), onClick = { vm.fetchTorBridges() })
             AnimatedVisibility(busy) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         }
@@ -241,8 +238,7 @@ fun PsiphonScreen(vm: MainViewModel, onBack: () -> Unit) {
         Muted(stringResource(R.string.psiphon_hint))
         SectionTitle(stringResource(R.string.psiphon_region))
         Card {
-            Config.PSIPHON_REGIONS.forEachIndexed { i, r ->
-                if (i > 0) HorizontalDivider(color = LocalExtra.current.cardBorder)
+            Config.PSIPHON_REGIONS.forEach { r ->
                 val label = if (r.isEmpty()) stringResource(R.string.psiphon_best) else Countries.label(LocalContext.current, r, "", r)
                 PickRow(label, "", s.psiphonRegion == r) { vm.setPsiphonRegion(r) }
             }

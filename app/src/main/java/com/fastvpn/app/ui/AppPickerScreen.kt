@@ -1,7 +1,6 @@
 package com.fastvpn.app.ui
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -70,69 +66,69 @@ fun AppPickerScreen(vm: MainViewModel, onBack: () -> Unit) {
         onDispose { vm.setSplit(latestMode.value, latestChosen.value.toSet()) }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(extra.bgTop, extra.bgBottom)))
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Sym(Ic.back, description = stringResource(R.string.back)) }
-            Text(stringResource(R.string.split_tunnel), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            if (chosen.isNotEmpty()) TextButton(onClick = { chosen = emptyList() }) { Text(stringResource(R.string.clear)) }
-        }
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            Choices(
-                listOf(
-                    SplitMode.OFF to stringResource(R.string.split_off),
-                    SplitMode.EXCLUDE to stringResource(R.string.split_exclude),
-                    SplitMode.ONLY to stringResource(R.string.split_only),
-                ),
-                mode, { mode = it },
-            )
-        }
-        if (mode != SplitMode.OFF) {
-            val visible = apps.filter { (showSystem || !it.system || it.pkg in chosen) && (query.isBlank() || it.label.contains(query.trim(), true) || it.pkg.contains(query.trim(), true)) }
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-                item {
-                    OutlinedTextField(
-                        query, { query = it }, Modifier.fillMaxWidth(),
-                        placeholder = { Text(stringResource(R.string.search)) },
-                        leadingIcon = { Sym(Ic.search, size = 20.dp) },
-                        singleLine = true, shape = RoundedCornerShape(16.dp),
-                    )
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            stringResource(R.string.show_system_apps) + "  ·  " + stringResource(R.string.apps_selected_n, chosen.size),
-                            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+    Box(Modifier.fillMaxSize()) {
+        PageBackground()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            GlassTopBar(stringResource(R.string.split_tunnel), onBack) {
+                if (chosen.isNotEmpty()) TextButton(onClick = { chosen = emptyList() }) { Text(stringResource(R.string.clear)) }
+            }
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Choices(
+                    listOf(
+                        SplitMode.OFF to stringResource(R.string.split_off),
+                        SplitMode.EXCLUDE to stringResource(R.string.split_exclude),
+                        SplitMode.ONLY to stringResource(R.string.split_only),
+                    ),
+                    mode, { mode = it },
+                )
+            }
+            if (mode != SplitMode.OFF) {
+                val visible = apps.filter { (showSystem || !it.system || it.pkg in chosen) && (query.isBlank() || it.label.contains(query.trim(), true) || it.pkg.contains(query.trim(), true)) }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+                    item {
+                        OutlinedTextField(
+                            query, { query = it }, Modifier.fillMaxWidth(),
+                            placeholder = { Text(stringResource(R.string.search)) },
+                            leadingIcon = { Sym(Ic.search, size = 20.dp) },
+                            singleLine = true, shape = RoundedCornerShape(16.dp),
                         )
-                        Switch(showSystem, { showSystem = it })
-                    }
-                    if (apps.isEmpty()) {
-                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    }
-                }
-                items(visible, key = { it.pkg }) { a ->
-                    val on = a.pkg in chosen
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { chosen = if (on) chosen - a.pkg else chosen + a.pkg }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AppIcon(a.pkg)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(a.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(a.pkg, style = MaterialTheme.typography.bodySmall, color = extra.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(R.string.show_system_apps) + "  ·  " + stringResource(R.string.apps_selected_n, chosen.size),
+                                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                            )
+                            GlassSwitch(showSystem, { showSystem = it })
                         }
-                        Checkbox(on, { chosen = if (on) chosen - a.pkg else chosen + a.pkg })
+                        if (apps.isEmpty()) {
+                            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        }
                     }
+                    items(visible, key = { it.pkg }) { a ->
+                        val on = a.pkg in chosen
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { chosen = if (on) chosen - a.pkg else chosen + a.pkg }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AppIcon(a.pkg)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(a.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(a.pkg, style = MaterialTheme.typography.bodySmall, color = extra.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Checkbox(on, { chosen = if (on) chosen - a.pkg else chosen + a.pkg })
+                        }
+                    }
+                    item { Spacer(Modifier.height(24.dp)) }
                 }
-                item { Spacer(Modifier.height(24.dp)) }
             }
         }
     }
