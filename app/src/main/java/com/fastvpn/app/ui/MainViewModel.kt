@@ -85,6 +85,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _iranCoverage = MutableStateFlow(-1.0)
     val iranCoverage: StateFlow<Double> = _iranCoverage
 
+    // The stream modes (ModesState.kt).
+    internal val modesState = ModesState()
+
     private val _signIn = MutableStateFlow<SignInUi>(SignInUi.Idle)
     val signIn: StateFlow<SignInUi> = _signIn
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -107,11 +110,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun say(res: Int, vararg args: Any) {
+    internal val application: Application get() = app
+
+    internal fun say(res: Int, vararg args: Any) {
         _messages.tryEmit(app.getString(res, *args))
     }
 
-    private fun sayError(e: Throwable) {
+    internal fun sayError(e: Throwable) {
         _messages.tryEmit(e.message?.takeIf { it.isNotBlank() } ?: app.getString(R.string.err_generic))
     }
 
@@ -169,6 +174,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun setMode(m: ConnectionMode) {
         if (m == settings.value.mode) return
+        if (m == ConnectionMode.DNSTT && !settings.value.dnsttConfigured) {
+            say(R.string.dnstt_set_up_first)
+        }
+        if (m == ConnectionMode.SSH && !settings.value.sshConfigured) {
+            say(R.string.ssh_set_up_first)
+        }
         if (vpn.value.status != Status.DISCONNECTED) {
             say(R.string.mode_locked_while_on)
             return

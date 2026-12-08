@@ -46,6 +46,11 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fastvpn.app.ui.AboutScreen
+import com.fastvpn.app.ui.DnsttScreen
+import com.fastvpn.app.ui.PsiphonScreen
+import com.fastvpn.app.ui.SshScreen
+import com.fastvpn.app.ui.TorScreen
+import com.fastvpn.app.ui.XrayScreen
 import com.fastvpn.app.ui.AppPickerScreen
 import com.fastvpn.app.ui.BrowserSignInScreen
 import com.fastvpn.app.ui.FastTheme
@@ -59,7 +64,8 @@ import com.fastvpn.app.ui.SignInScreen
 
 // Depth decides the slide direction between screens.
 private enum class Screen(val depth: Int) {
-    ONBOARDING(0), HOME(1), SERVERS(2), SETTINGS(2), SIGN_IN(3), APPS(3), SHARE(3), ABOUT(3), BROWSER_SIGN_IN(4)
+    ONBOARDING(0), HOME(1), SERVERS(2), SETTINGS(2), SIGN_IN(3), APPS(3), SHARE(3), ABOUT(3), BROWSER_SIGN_IN(4),
+    XRAY(3), TOR(3), PSIPHON(3), DNSTT(3), SSH(3)
 }
 
 class MainActivity : ComponentActivity() {
@@ -105,6 +111,17 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
     var askedNotif by rememberSaveable { mutableStateOf(false) }
     // Where sign-in returns to.
     var signInFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
+    // Where a mode's own screen returns to.
+    var modeFrom by rememberSaveable { mutableStateOf(Screen.HOME) }
+
+    fun modeScreen(m: ConnectionMode): Screen? = when (m) {
+        ConnectionMode.XRAY -> Screen.XRAY
+        ConnectionMode.TOR -> Screen.TOR
+        ConnectionMode.PSIPHON -> Screen.PSIPHON
+        ConnectionMode.DNSTT -> Screen.DNSTT
+        ConnectionMode.SSH -> Screen.SSH
+        else -> null
+    }
 
     LaunchedEffect(Unit) {
         vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
@@ -165,6 +182,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
                 signInFrom
             }
             Screen.APPS, Screen.SHARE, Screen.ABOUT -> Screen.SETTINGS
+            Screen.XRAY, Screen.TOR, Screen.PSIPHON, Screen.DNSTT, Screen.SSH -> modeFrom
             else -> Screen.HOME
         }
     }
@@ -206,7 +224,15 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
                         else -> vm.disconnect()
                     }
                 },
-                onServers = { screen = Screen.SERVERS },
+                onServers = {
+                    val own = modeScreen(settings.mode)
+                    if (own != null) {
+                        modeFrom = Screen.HOME
+                        screen = own
+                    } else {
+                        screen = Screen.SERVERS
+                    }
+                },
                 onSettings = { screen = Screen.SETTINGS },
                 onSignIn = { openSignIn(Screen.HOME) },
             )
@@ -221,7 +247,19 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
                 onApps = { screen = Screen.APPS },
                 onShare = { screen = Screen.SHARE },
                 onAbout = { screen = Screen.ABOUT },
+                onMode = { m ->
+                    modeScreen(m)?.let {
+                        modeFrom = Screen.SETTINGS
+                        screen = it
+                    }
+                },
             )
+
+            Screen.XRAY -> XrayScreen(vm = vm, onBack = ::back)
+            Screen.TOR -> TorScreen(vm = vm, onBack = ::back)
+            Screen.PSIPHON -> PsiphonScreen(vm = vm, onBack = ::back)
+            Screen.DNSTT -> DnsttScreen(vm = vm, onBack = ::back)
+            Screen.SSH -> SshScreen(vm = vm, onBack = ::back)
 
             Screen.APPS -> AppPickerScreen(vm = vm, onBack = ::back)
 

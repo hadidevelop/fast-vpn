@@ -1,0 +1,39 @@
+package com.fastvpn.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+// The settings of the stream modes, sent to the core with the TUN descriptor.
+object ModeRequest {
+    // Configs the core tests at most; the user's own go first.
+    private const val XRAY_SENT = 60
+
+    fun of(s: SettingsSnapshot): JSONObject {
+        val j = JSONObject()
+        j.put(
+            "tor",
+            JSONObject().put("transport", s.torTransport.wire).put("bridges", s.torBridges).put("over_masque", s.torOverMasque),
+        )
+        val configs = (s.xrayConfigs.filter { !it.fromSub } + s.xrayConfigs.filter { it.fromSub }).take(XRAY_SENT)
+        j.put("xray", JSONObject().put("configs", JSONArray(configs.map { it.link })).put("pick", s.xrayPick))
+        j.put("psiphon", JSONObject().put("region", s.psiphonRegion))
+        if (s.dnsttConfigured) {
+            j.put(
+                "dnstt",
+                JSONObject().put("domain", s.dnsttDomain).put("pubkey", s.dnsttPubKey)
+                    .put("resolver", s.dnsttResolver.ifBlank { Config.DNSTT_RESOLVER })
+                    .put("socks_user", s.dnsttSocksUser).put("socks_pass", s.dnsttSocksPass),
+            )
+        }
+        if (s.sshConfigured) {
+            j.put(
+                "ssh",
+                JSONObject().put("host", s.sshHost).put("port", s.sshPort).put("user", s.sshUser)
+                    .put("password", s.sshPass).put("private_key", s.sshKey).put("transport", s.sshTransport.wire)
+                    .put("proxy_host", s.sshProxyHost).put("proxy_port", s.sshProxyPort).put("sni", s.sshSni)
+                    .put("payload", s.sshPayload).put("host_key", s.sshHostKey),
+            )
+        }
+        return j
+    }
+}

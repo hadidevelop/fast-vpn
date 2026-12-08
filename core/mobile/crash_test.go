@@ -4,11 +4,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/armanlife/arman-vpn-client/core/internal/tor"
 )
 
 // The tests keep the test process's own crash output: a crash file kept
 // open in a test's folder could not be removed with it.
 func TestMain(m *testing.M) {
+	// The smoke test's tor runs as this test binary started again.
+	if len(os.Args) > 1 && os.Args[1] == tor.RunArg {
+		os.Exit(tor.RunMain(os.Args[2:]))
+	}
 	crashOutput = os.Stderr
 	os.Exit(m.Run())
 }

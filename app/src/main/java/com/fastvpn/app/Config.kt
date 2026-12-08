@@ -21,6 +21,19 @@ object Config {
 
     const val SHARE_PORT = 10808
 
+    // Free public Xray configs, collected and tested from Iran by volunteers
+    // (PulseConfigs). The user can remove them.
+    val FREE_SUBS = listOf(
+        "https://raw.githubusercontent.com/drmikecrypto/PulseConfigs/main/top5_iran.txt",
+        "https://raw.githubusercontent.com/drmikecrypto/PulseConfigs/main/verified/configs_base64.txt",
+    )
+
+    // Psiphon exit countries offered; "" is the best one.
+    val PSIPHON_REGIONS = listOf("", "DE", "NL", "GB", "FR", "US", "CA", "SG", "JP")
+
+    // dnstt: the resolver used when the user sets none.
+    const val DNSTT_RESOLVER = "udp://8.8.8.8:53"
+
     const val STATUS_INTERVAL_MS = 1_000L
     const val RECONNECT_MIN_MS = 3_000L
     const val RECONNECT_MAX_MS = 60_000L

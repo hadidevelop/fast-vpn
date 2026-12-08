@@ -97,6 +97,7 @@ func registerAPI() {
 	service.HandleAPI("GET /api/mobile/routes/iran", func(w http.ResponseWriter, r *http.Request) {
 		service.WriteJSON(w, http.StatusOK, iproutes.IranSplit())
 	})
+	registerModesAPI()
 }
 
 type statusReply struct {
@@ -227,6 +228,12 @@ func stopShare() {
 func dialShared(ctx context.Context, target, client string) (net.Conn, error) {
 	if s := currentVPN(); s != nil && (s.mode == ModeWarp || s.mode == ModeMasque) {
 		return dialTunnel(ctx, s, target)
+	}
+	if s := currentVPN(); s != nil && streamMode(s.mode) {
+		if p := s.currentPath(); p != nil {
+			return p.Dial(ctx, target)
+		}
+		return nil, errTunnelDown
 	}
 	d := daemon()
 	if d == nil {

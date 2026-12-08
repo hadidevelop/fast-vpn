@@ -106,12 +106,27 @@ fun HomeScreen(
             IconButton(onClick = onSettings) { Sym(Ic.settings, description = stringResource(R.string.settings)) }
         }
         Spacer(Modifier.height(8.dp))
+        val avail by vm.modesState.available.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { vm.refreshModes() }
         Choices(
             options = listOf(
                 ConnectionMode.AUTO to stringResource(R.string.mode_auto),
                 ConnectionMode.MASQUE to stringResource(R.string.mode_masque),
                 ConnectionMode.WARP to stringResource(R.string.mode_warp_short),
                 ConnectionMode.FIREFOX to stringResource(R.string.mode_firefox_short),
+            ),
+            selected = settings.mode,
+            onSelect = vm::setMode,
+        )
+        Spacer(Modifier.height(6.dp))
+        // The other ways; one missing from this build is left out.
+        Choices(
+            options = listOfNotNull(
+                (ConnectionMode.XRAY to stringResource(R.string.mode_xray)).takeIf { avail.xray },
+                (ConnectionMode.PSIPHON to stringResource(R.string.mode_psiphon)).takeIf { avail.psiphon },
+                (ConnectionMode.TOR to stringResource(R.string.mode_tor)).takeIf { avail.tor },
+                ConnectionMode.DNSTT to stringResource(R.string.mode_dnstt_short),
+                ConnectionMode.SSH to stringResource(R.string.mode_ssh),
             ),
             selected = settings.mode,
             onSelect = vm::setMode,
@@ -157,7 +172,24 @@ fun HomeScreen(
         val live = vpn.status == Status.CONNECTED && vpn.mode == settings.mode && vpn.server.isNotBlank()
         val (code, label) = when {
             live -> vpn.serverCode to vpn.server
-            settings.mode == ConnectionMode.AUTO -> "warp" to stringResource(R.string.auto_hint_short)
+            settings.mode == ConnectionMode.AUTO -> "warp" to (
+                if (vpn.status == Status.CONNECTING && core?.step?.isNotEmpty() == true) {
+                    stringResource(R.string.auto_trying, stepName(core?.step.orEmpty()))
+                } else {
+                    stringResource(R.string.auto_hint_short)
+                }
+            )
+            settings.mode == ConnectionMode.XRAY -> "warp" to (
+                settings.xrayConfigs.firstOrNull { it.link == settings.xrayPick }?.name
+                    ?: stringResource(R.string.xray_best_count, settings.xrayConfigs.size)
+            )
+            settings.mode == ConnectionMode.PSIPHON -> "warp" to (
+                settings.psiphonRegion.takeIf { it.isNotEmpty() }?.let { Countries.label(context, it, "", it) }
+                    ?: stringResource(R.string.psiphon_best)
+            )
+            settings.mode == ConnectionMode.TOR -> "warp" to stringResource(R.string.mode_tor) + (if (settings.torOverMasque) " · MASQUE" else "")
+            settings.mode == ConnectionMode.DNSTT -> "warp" to settings.dnsttDomain.ifEmpty { stringResource(R.string.not_set_up) }
+            settings.mode == ConnectionMode.SSH -> "warp" to settings.sshHost.ifEmpty { stringResource(R.string.not_set_up) }
             settings.mode == ConnectionMode.MASQUE -> "warp" to stringResource(R.string.mode_masque) + " · " + settings.masqueSni
             !firefox -> "warp" to (settings.warpEndpoint.ifEmpty { stringResource(R.string.warp_fastest) })
             settings.mozLocation.isEmpty() -> "" to stringResource(R.string.moz_recommended)
@@ -183,7 +215,16 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(if (firefox) R.string.location else R.string.warp_servers), style = MaterialTheme.typography.labelMedium, color = extra.muted)
+                    Text(
+                        stringResource(
+                            when {
+                                firefox -> R.string.location
+                                settings.mode.stream -> R.string.mode_settings
+                                else -> R.string.warp_servers
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelMedium, color = extra.muted,
+                    )
                     Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Sym(Ic.chevron, tint = extra.muted, size = 20.dp)
@@ -315,4 +356,18 @@ fun PingText(ping: Long) {
         },
         style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1,
     )
+}
+
+// Auto's step as the user reads it.
+@Composable
+private fun stepName(step: String): String = when (step) {
+    "masque" -> stringResource(R.string.mode_masque)
+    "warp" -> stringResource(R.string.mode_warp_short)
+    "xray" -> stringResource(R.string.mode_xray)
+    "psiphon" -> stringResource(R.string.mode_psiphon)
+    "tor-masque" -> stringResource(R.string.mode_tor) + " · MASQUE"
+    "tor" -> stringResource(R.string.mode_tor)
+    "dnstt" -> stringResource(R.string.mode_dnstt_short)
+    "ssh" -> stringResource(R.string.mode_ssh)
+    else -> step
 }

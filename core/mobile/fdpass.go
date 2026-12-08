@@ -11,8 +11,11 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/armanlife/arman-vpn-client/core/internal/dnstt"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/masque"
+	"github.com/armanlife/arman-vpn-client/core/internal/psiphon"
+	"github.com/armanlife/arman-vpn-client/core/internal/sshtun"
 )
 
 // The app hands over the TUN descriptor on a Unix socket in the data
@@ -28,6 +31,12 @@ type tunRequest struct {
 	Masque *masque.Options `json:"masque,omitempty"`
 	// Firefox lets Auto fall back to Firefox (an account is signed in).
 	Firefox bool `json:"firefox"`
+	// The settings of the stream modes, for their own mode and for Auto.
+	Tor     *torReq          `json:"tor,omitempty"`
+	Xray    *xrayReq         `json:"xray,omitempty"`
+	Psiphon *psiphon.Options `json:"psiphon,omitempty"`
+	Dnstt   *dnstt.Options   `json:"dnstt,omitempty"`
+	SSH     *sshtun.Options  `json:"ssh,omitempty"`
 }
 
 type tunReply struct {

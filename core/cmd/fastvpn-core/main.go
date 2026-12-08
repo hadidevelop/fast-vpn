@@ -31,6 +31,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/armanlife/arman-vpn-client/core/internal/tor"
 	"github.com/armanlife/arman-vpn-client/core/mobile"
 )
 
@@ -48,6 +49,10 @@ func oneLine(s string) string {
 }
 
 func main() {
+	// The core starts itself again to run tor in its own process.
+	if len(os.Args) > 1 && os.Args[1] == tor.RunArg {
+		os.Exit(tor.RunMain(os.Args[2:]))
+	}
 	dataDir := flag.String("data-dir", "", "data folder (required)")
 	tz := flag.String("tz", "", "IANA time zone of the phone")
 	tzOffset := flag.Int("tz-offset", 0, "the zone's offset now, in seconds")

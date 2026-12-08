@@ -18,6 +18,7 @@ import (
 	"golang.org/x/net/proxy"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
+	"github.com/armanlife/arman-vpn-client/core/internal/proc"
 )
 
 // RunArg is the first argument that makes the core's executable run tor
@@ -97,7 +98,9 @@ func (c *Client) Start(ctx context.Context, cfg Config) error {
 		pts.close()
 		return err
 	}
-	cmd := exec.Command(exe, RunArg, "-f", torrc)
+	cmd := proc.Command(exe, RunArg, "-f", torrc)
+	// Tor's own signal handling in the child; Go's preemption signals stay out of its way.
+	cmd.Env = append(os.Environ(), "GODEBUG=asyncpreemptoff=1")
 	out, _ := cmd.StdoutPipe()
 	cmd.Stderr = cmd.Stdout
 	if err := cmd.Start(); err != nil {

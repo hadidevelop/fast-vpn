@@ -122,6 +122,12 @@ func (e *Engine) Connect(ctx context.Context) error {
 // worked last and the default gateways go first; when they fail, a scan
 // of the ranges picks one.
 func (e *Engine) ConnectWith(ctx context.Context, attempts []Attempt) error {
+	return e.ConnectEach(ctx, attempts, 0)
+}
+
+// ConnectEach is ConnectWith with at most per for each attempt (0: no
+// limit), so that a slow first way cannot use up the time of the others.
+func (e *Engine) ConnectEach(ctx context.Context, attempts []Attempt, per time.Duration) error {
 	if !ipstack.Available {
 		return ipstack.ErrNoStack
 	}
@@ -145,54 +151,24 @@ func (e *Engine) ConnectWith(ctx context.Context, attempts []Attempt) error {
 		if ctx.Err() != nil {
 			break
 		}
-		var first []string
-		if opts.Endpoint != "" {
-			first = []string{opts.Endpoint}
-		} else {
-			if id.LastAttempt != nil && *id.LastAttempt == a {
-				first = append(first, id.LastEndpoint)
-			}
-			if a.IPv6 && id.EndpointV6 != "" {
-				first = append(first, net.JoinHostPort(id.EndpointV6, "443"))
-			} else if !a.IPv6 && id.EndpointV4 != "" && !a.HTTP2 {
-				first = append(first, net.JoinHostPort(id.EndpointV4, "443"))
-			}
-		}
-		quick := Candidates(a, 2, nil, first...)
-		if opts.Endpoint != "" {
-			quick = quick[:min(1, len(quick))]
-		}
-		for _, ep := range quick {
-			qctx, cancel := context.WithTimeout(ctx, quickTimeout)
-			t, _, err := e.open(qctx, id, ep, a)
+		if per > 0 {
+			actx, cancel := context.WithTimeout(ctx, per)
+			ok, err := e.try(actx, id, opts, a)
 			cancel()
-			if err == nil {
-				e.use(id, t)
+			if ok {
 				return nil
 			}
-			lastErr = fmt.Errorf("%s %s: %w", a, ep, err)
-			logx.Info("MASQUE: try failed attempt=%s endpoint=%s err=%s", a, ep, logx.Err(err))
-		}
-		if opts.Endpoint != "" {
+			if err != nil {
+				lastErr = err
+			}
 			continue
 		}
-		cands := Candidates(a, scanSize, nil, first...)
-		if len(cands) > len(quick) {
-			cands = cands[len(quick):]
+		ok, err := e.try(ctx, id, opts, a)
+		if ok {
+			return nil
 		}
-		res := e.scan(ctx, id, a, cands, 1)
-		if best := Best(res); best != "" {
-			ep := netip.MustParseAddrPort(best)
-			qctx, cancel := context.WithTimeout(ctx, quickTimeout)
-			t, _, err := e.open(qctx, id, ep, a)
-			cancel()
-			if err == nil {
-				e.use(id, t)
-				return nil
-			}
-			lastErr = fmt.Errorf("%s %s: %w", a, ep, err)
-		} else if len(res) > 0 && res[0].Error != "" {
-			lastErr = fmt.Errorf("%s: %s", a, res[0].Error)
+		if err != nil {
+			lastErr = err
 		}
 	}
 	if lastErr == nil {
@@ -200,6 +176,61 @@ func (e *Engine) ConnectWith(ctx context.Context, attempts []Attempt) error {
 	}
 	e.setErr(lastErr)
 	return lastErr
+}
+
+// try connects one attempt: the known gateways first, then a scan.
+func (e *Engine) try(ctx context.Context, id *Identity, opts Options, a Attempt) (bool, error) {
+	var lastErr error
+	var first []string
+	if opts.Endpoint != "" {
+		first = []string{opts.Endpoint}
+	} else {
+		if id.LastAttempt != nil && *id.LastAttempt == a {
+			first = append(first, id.LastEndpoint)
+		}
+		if a.IPv6 && id.EndpointV6 != "" {
+			first = append(first, net.JoinHostPort(id.EndpointV6, "443"))
+		} else if !a.IPv6 && id.EndpointV4 != "" && !a.HTTP2 {
+			first = append(first, net.JoinHostPort(id.EndpointV4, "443"))
+		}
+	}
+	quick := Candidates(a, 2, nil, first...)
+	if opts.Endpoint != "" {
+		quick = quick[:min(1, len(quick))]
+	}
+	for _, ep := range quick {
+		qctx, cancel := context.WithTimeout(ctx, quickTimeout)
+		t, _, err := e.open(qctx, id, ep, a)
+		cancel()
+		if err == nil {
+			e.use(id, t)
+			return true, nil
+		}
+		lastErr = fmt.Errorf("%s %s: %w", a, ep, err)
+		logx.Info("MASQUE: try failed attempt=%s endpoint=%s err=%s", a, ep, logx.Err(err))
+	}
+	if opts.Endpoint != "" {
+		return false, lastErr
+	}
+	cands := Candidates(a, scanSize, nil, first...)
+	if len(cands) > len(quick) {
+		cands = cands[len(quick):]
+	}
+	res := e.scan(ctx, id, a, cands, 1)
+	if best := Best(res); best != "" {
+		ep := netip.MustParseAddrPort(best)
+		qctx, cancel := context.WithTimeout(ctx, quickTimeout)
+		t, _, err := e.open(qctx, id, ep, a)
+		cancel()
+		if err == nil {
+			e.use(id, t)
+			return true, nil
+		}
+		lastErr = fmt.Errorf("%s %s: %w", a, ep, err)
+	} else if len(res) > 0 && res[0].Error != "" {
+		lastErr = fmt.Errorf("%s: %s", a, res[0].Error)
+	}
+	return false, lastErr
 }
 
 func (e *Engine) use(id *Identity, t *Tunnel) {

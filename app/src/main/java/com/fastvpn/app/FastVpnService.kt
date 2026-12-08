@@ -179,8 +179,11 @@ class FastVpnService : VpnService() {
                 EngineCore.command("net 1")
                 EngineCore.command("on")
             }
-            ConnectionMode.WARP, ConnectionMode.MASQUE, ConnectionMode.AUTO -> {
-                if (mode != ConnectionMode.MASQUE) runCatching { EngineCore.warpEndpoint(s.warpEndpoint) }
+            ConnectionMode.WARP, ConnectionMode.MASQUE, ConnectionMode.AUTO,
+            ConnectionMode.XRAY, ConnectionMode.PSIPHON, ConnectionMode.TOR, ConnectionMode.DNSTT, ConnectionMode.SSH -> {
+                if (mode == ConnectionMode.DNSTT && !s.dnsttConfigured) return Ended(R.string.err_dnstt_not_set, retry = false)
+                if (mode == ConnectionMode.SSH && !s.sshConfigured) return Ended(R.string.err_ssh_not_set, retry = false)
+                if (mode == ConnectionMode.WARP || mode == ConnectionMode.AUTO) runCatching { EngineCore.warpEndpoint(s.warpEndpoint) }
                 if (s.bypassIran) routes = runCatching { EngineCore.iranRoutes() }.getOrNull()
                 // Auto ends with Firefox when an account is there.
                 if (mode == ConnectionMode.AUTO && runCatching { EngineCore.accounts().any { it.enabled } }.getOrDefault(false)) {
@@ -197,12 +200,17 @@ class FastVpnService : VpnService() {
         watchNetwork()
         val mtu = if (mode.tunnel) Config.MTU_WARP else Config.MTU_FIREFOX
         val masque = MasqueOptions(s.masqueSni, s.masqueTransport.wire)
-        EngineCore.sendTun(this, pfd, mode.name.lowercase(), mtu, masque, firefoxReady)?.let { err ->
+        EngineCore.sendTun(this, pfd, mode.wire, mtu, masque, firefoxReady, ModeRequest.of(s))?.let { err ->
             val res = when (mode) {
                 ConnectionMode.WARP -> R.string.err_warp_failed
                 ConnectionMode.MASQUE -> R.string.err_masque_failed
                 ConnectionMode.AUTO -> R.string.err_auto_failed
                 ConnectionMode.FIREFOX -> R.string.err_tun_failed
+                ConnectionMode.XRAY -> R.string.err_xray_failed
+                ConnectionMode.PSIPHON -> R.string.err_psiphon_failed
+                ConnectionMode.TOR -> R.string.err_tor_failed
+                ConnectionMode.DNSTT -> R.string.err_dnstt_failed
+                ConnectionMode.SSH -> R.string.err_ssh_failed
             }
             return Ended(res, err)
         }
@@ -278,6 +286,15 @@ class FastVpnService : VpnService() {
             val label = getString(R.string.mode_warp) + if (w?.plus == true) " +" else ""
             return prefix + label to "warp"
         }
+        val stream = mapOf(
+            "xray" to R.string.mode_xray, "psiphon" to R.string.mode_psiphon, "tor" to R.string.mode_tor,
+            "dnstt" to R.string.mode_dnstt, "ssh" to R.string.mode_ssh,
+        )[mode]
+        if (stream != null) {
+            val st = runCatching { EngineCore.mobileStatus() }.getOrNull()
+            val via = st?.via.orEmpty()
+            return prefix + getString(stream) + (if (via.isNotEmpty()) " ($via)" else "") to "warp"
+        }
         if (mode == "masque") {
             val m = runCatching { EngineCore.masque() }.getOrNull()
             val how = m?.let { listOf(it.transport.uppercase(), it.sni).filter { p -> p.isNotBlank() }.joinToString(" · ") }.orEmpty()
@@ -305,6 +322,7 @@ class FastVpnService : VpnService() {
             // IPv6 into the tunnel too, so it cannot leak around it.
             .addAddress(Config.VPN_ADDRESS_V6, Config.VPN_PREFIX_V6)
             .addRoute("::", 0)
+        // Stream modes answer DNS in the core with fake addresses, as Firefox mode does.
         if (mode.tunnel) Config.WARP_DNS.forEach { b.addDnsServer(it) } else b.addDnsServer(Config.VPN_DNS)
         addRoutes(b, mode, routes)
         when (s.splitMode) {
@@ -356,7 +374,7 @@ class FastVpnService : VpnService() {
     // out; older versions only route everything else, minus Iran's smaller
     // blocks (iproutes in the core).
     private fun addRoutes(b: Builder, mode: ConnectionMode, routes: IranRoutes?) {
-        if (!mode.tunnel || routes == null) {
+        if (!(mode.tunnel || mode.stream) || routes == null) {
             b.addRoute("0.0.0.0", 0)
             return
         }

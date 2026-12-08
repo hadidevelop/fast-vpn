@@ -4,13 +4,28 @@ import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class ConnectionMode {
-    FIREFOX, WARP, MASQUE, AUTO;
+    FIREFOX, WARP, MASQUE, AUTO, XRAY, PSIPHON, TOR, DNSTT, SSH;
 
     // Carried over a WARP or MASQUE tunnel (Auto mostly is).
-    val tunnel: Boolean get() = this != FIREFOX
+    val tunnel: Boolean get() = this == WARP || this == MASQUE || this == AUTO
+
+    // Carried as TCP streams to names (Tor, Xray, Psiphon, dnstt, SSH); the
+    // core answers DNS itself, as in Firefox mode.
+    val stream: Boolean get() = this == XRAY || this == PSIPHON || this == TOR || this == DNSTT || this == SSH
+
+    val wire: String get() = name.lowercase()
 }
+
+enum class TorTransport(val wire: String) { AUTO(""), SNOWFLAKE("snowflake"), WEBTUNNEL("webtunnel"), OBFS4("obfs4"), MEEK("meek_lite") }
+
+enum class SshTransport(val wire: String) { DIRECT("direct"), HTTP("http"), TLS("tls"), WS("ws") }
+
+// One Xray config: the link (or outbound JSON) and its name.
+data class XrayConfig(val link: String, val name: String, val protocol: String = "", val fromSub: Boolean = false)
 
 // MASQUE transport: auto, HTTP/2 or HTTP/3.
 enum class MasqueTransport(val wire: String) { AUTO("auto"), H2("h2"), H3("h3") }
@@ -41,7 +56,33 @@ data class SettingsSnapshot(
     val sharePort: Int = Config.SHARE_PORT,
     val shareUser: String = "",
     val sharePass: String = "",
-)
+    val torTransport: TorTransport = TorTransport.AUTO,
+    val torBridges: String = "",
+    val torOverMasque: Boolean = false,
+    val xrayConfigs: List<XrayConfig> = emptyList(),
+    val xraySubs: List<String> = Config.FREE_SUBS,
+    val xrayPick: String = "",
+    val psiphonRegion: String = "",
+    val dnsttDomain: String = "",
+    val dnsttPubKey: String = "",
+    val dnsttResolver: String = "",
+    val dnsttSocksUser: String = "",
+    val dnsttSocksPass: String = "",
+    val sshHost: String = "",
+    val sshPort: Int = 22,
+    val sshUser: String = "",
+    val sshPass: String = "",
+    val sshKey: String = "",
+    val sshTransport: SshTransport = SshTransport.DIRECT,
+    val sshProxyHost: String = "",
+    val sshProxyPort: Int = 0,
+    val sshSni: String = "",
+    val sshPayload: String = "",
+    val sshHostKey: String = "",
+) {
+    val dnsttConfigured: Boolean get() = dnsttDomain.isNotBlank() && dnsttPubKey.isNotBlank()
+    val sshConfigured: Boolean get() = sshHost.isNotBlank() && sshUser.isNotBlank() && (sshPass.isNotEmpty() || sshKey.isNotBlank())
+}
 
 object AppSettings {
     private const val PREFS = "settings"
@@ -84,7 +125,50 @@ object AppSettings {
         sharePort = prefs.getInt("share_port", Config.SHARE_PORT),
         shareUser = secret.getString("share_user", "").orEmpty(),
         sharePass = secret.getString("share_pass", "").orEmpty(),
+        torTransport = enumOf("tor_transport", TorTransport.AUTO),
+        torBridges = prefs.getString("tor_bridges", "").orEmpty(),
+        torOverMasque = prefs.getBoolean("tor_over_masque", false),
+        xrayConfigs = readConfigs(secret.getString("xray_configs", null)),
+        xraySubs = prefs.getString("xray_subs", null)?.let { t -> t.split('\n').filter { it.isNotBlank() } } ?: Config.FREE_SUBS,
+        xrayPick = secret.getString("xray_pick", "").orEmpty(),
+        psiphonRegion = prefs.getString("psiphon_region", "").orEmpty(),
+        dnsttDomain = prefs.getString("dnstt_domain", "").orEmpty(),
+        dnsttPubKey = prefs.getString("dnstt_pubkey", "").orEmpty(),
+        dnsttResolver = prefs.getString("dnstt_resolver", "").orEmpty(),
+        dnsttSocksUser = secret.getString("dnstt_socks_user", "").orEmpty(),
+        dnsttSocksPass = secret.getString("dnstt_socks_pass", "").orEmpty(),
+        sshHost = prefs.getString("ssh_host", "").orEmpty(),
+        sshPort = prefs.getInt("ssh_port", 22),
+        sshUser = secret.getString("ssh_user", "").orEmpty(),
+        sshPass = secret.getString("ssh_pass", "").orEmpty(),
+        sshKey = secret.getString("ssh_key", "").orEmpty(),
+        sshTransport = enumOf("ssh_transport", SshTransport.DIRECT),
+        sshProxyHost = prefs.getString("ssh_proxy_host", "").orEmpty(),
+        sshProxyPort = prefs.getInt("ssh_proxy_port", 0),
+        sshSni = prefs.getString("ssh_sni", "").orEmpty(),
+        sshPayload = prefs.getString("ssh_payload", "").orEmpty(),
+        sshHostKey = prefs.getString("ssh_host_key", "").orEmpty(),
     )
+
+    private fun readConfigs(text: String?): List<XrayConfig> {
+        if (text.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val a = JSONArray(text)
+            (0 until a.length()).map {
+                val o = a.getJSONObject(it)
+                XrayConfig(o.getString("link"), o.optString("name"), o.optString("protocol"), o.optBoolean("sub"))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeConfigs(list: List<XrayConfig>): String = JSONArray().apply {
+        list.forEach { put(JSONObject().put("link", it.link).put("name", it.name).put("protocol", it.protocol).put("sub", it.fromSub)) }
+    }.toString()
+
+    private fun editSecret(block: SharedPreferences.Editor.() -> Unit) {
+        secret.edit().apply(block).apply()
+        _state.value = read()
+    }
 
     private fun edit(block: SharedPreferences.Editor.() -> Unit) {
         prefs.edit().apply(block).apply()
@@ -109,6 +193,42 @@ object AppSettings {
         putString("moz_location", code)
         putString("moz_location_name", name)
     }
+
+    fun setTor(transport: TorTransport, bridges: String, overMasque: Boolean) = edit {
+        putString("tor_transport", transport.name)
+        putString("tor_bridges", bridges.trim())
+        putBoolean("tor_over_masque", overMasque)
+    }
+
+    fun setXrayConfigs(list: List<XrayConfig>) = editSecret { putString("xray_configs", writeConfigs(list.distinctBy { it.link }.take(MAX_CONFIGS))) }
+    fun setXrayPick(link: String) = editSecret { putString("xray_pick", link) }
+    fun setXraySubs(subs: List<String>) = edit { putString("xray_subs", subs.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")) }
+    fun setPsiphonRegion(region: String) = edit { putString("psiphon_region", region) }
+
+    fun setDnstt(domain: String, pubkey: String, resolver: String, user: String, pass: String) {
+        secret.edit().putString("dnstt_socks_user", user).putString("dnstt_socks_pass", pass).apply()
+        edit {
+            putString("dnstt_domain", domain.trim().trimEnd('.'))
+            putString("dnstt_pubkey", pubkey.trim())
+            putString("dnstt_resolver", resolver.trim())
+        }
+    }
+
+    fun setSsh(s: SettingsSnapshot) {
+        secret.edit().putString("ssh_user", s.sshUser).putString("ssh_pass", s.sshPass).putString("ssh_key", s.sshKey).apply()
+        edit {
+            putString("ssh_host", s.sshHost.trim())
+            putInt("ssh_port", s.sshPort)
+            putString("ssh_transport", s.sshTransport.name)
+            putString("ssh_proxy_host", s.sshProxyHost.trim())
+            putInt("ssh_proxy_port", s.sshProxyPort)
+            putString("ssh_sni", s.sshSni.trim())
+            putString("ssh_payload", s.sshPayload)
+            putString("ssh_host_key", s.sshHostKey.trim())
+        }
+    }
+
+    private const val MAX_CONFIGS = 400
 
     fun setShare(port: Int, user: String, pass: String) {
         secret.edit().putString("share_user", user).putString("share_pass", pass).apply()

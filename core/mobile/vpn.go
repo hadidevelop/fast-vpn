@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,9 +19,12 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/masque"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstack"
+	"github.com/armanlife/arman-vpn-client/core/internal/psiphon"
 	"github.com/armanlife/arman-vpn-client/core/internal/service"
+	"github.com/armanlife/arman-vpn-client/core/internal/tor"
 	"github.com/armanlife/arman-vpn-client/core/internal/tun"
 	"github.com/armanlife/arman-vpn-client/core/internal/wgwarp"
+	"github.com/armanlife/arman-vpn-client/core/internal/xray"
 )
 
 // The phone's VPN: Android's TUN file descriptor goes into the gVisor stack
@@ -37,11 +41,13 @@ const (
 	ModeAuto    = "auto"
 )
 
-// How long each step may take to connect.
+// How long each step may take to connect. In Auto each MASQUE attempt
+// has its own share (autoMasqueBudget), so a slow first way cannot use up
+// the time of the others.
 const (
 	warpConnectTime   = 90 * time.Second
 	masqueConnectTime = 80 * time.Second
-	autoMasqueTime    = 55 * time.Second
+	autoMasqueTime    = 95 * time.Second
 	autoWarpTime      = 35 * time.Second
 )
 
@@ -107,6 +113,11 @@ type vpnSession struct {
 	cancel  context.CancelFunc
 	started time.Time
 
+	pathMu sync.Mutex
+	path   streamPath   // stream modes
+	redo   func() error // reconnects the stream path
+	step   atomic.Value // string: what Auto tries now
+
 	state   atomic.Value // string
 	errText atomic.Value // string
 	ping    atomic.Int64
@@ -117,6 +128,8 @@ type vpnSession struct {
 var (
 	vpnMu  sync.Mutex
 	vpnCur *vpnSession
+	// vpnPending is a session still connecting; StopVPN cancels it.
+	vpnPending *vpnSession
 )
 
 func (s *vpnSession) setState(state, msg string) {
@@ -150,8 +163,8 @@ func startVPN(fd int, req tunRequest) error {
 		_ = closeFD(fd)
 		return errors.New("this build has no TUN stack (with_gvisor)")
 	}
-	switch mode {
-	case ModeWarp, ModeMasque, ModeAuto:
+	switch {
+	case mode == ModeWarp, mode == ModeMasque, mode == ModeAuto, streamMode(mode):
 	default:
 		mode = ModeFirefox
 	}
@@ -172,14 +185,31 @@ func startVPN(fd int, req tunRequest) error {
 			return err
 		}
 	}
-	if err := s.connect(d, req.Firefox); err != nil {
+	vpnMu.Lock()
+	vpnPending = s
+	vpnMu.Unlock()
+	err := s.connect(d, req)
+	vpnMu.Lock()
+	if vpnPending == s {
+		vpnPending = nil
+	}
+	vpnMu.Unlock()
+	if err == nil && ctx.Err() != nil {
+		err = errors.New("stopped")
+	}
+	if err != nil {
 		cancel()
+		s.closeTunnels()
 		_ = s.file.Close()
 		return err
 	}
+	s.step.Store("")
 	var h netstack.Handler = &tunnelHandler{s: s}
-	if s.mode == ModeFirefox {
+	switch {
+	case s.mode == ModeFirefox:
 		h = &firefoxHandler{s: s}
+	case streamMode(s.mode):
+		h = &streamHandler{s: s}
 	}
 	if mtu <= 0 {
 		mtu = 1500
@@ -211,6 +241,10 @@ func StopVPN() {
 	vpnMu.Lock()
 	s := vpnCur
 	vpnCur = nil
+	if p := vpnPending; p != nil {
+		vpnPending = nil
+		p.cancel()
+	}
 	vpnMu.Unlock()
 	if s == nil {
 		return
@@ -225,40 +259,102 @@ func StopVPN() {
 }
 
 // connect brings up the session's path. Auto tries MASQUE (HTTP/2 on
-// IPv6, HTTP/2 on IPv4 with another name, HTTP/3), then WARP over
-// WireGuard, then Firefox when an account is there, and keeps the first
-// that works as the session's mode.
-func (s *vpnSession) connect(d *service.Daemon, firefox bool) error {
-	switch s.mode {
-	case ModeWarp:
+// IPv6, HTTP/2 on IPv4 with another name, HTTP/2 on IPv4 with the chosen
+// name, HTTP/3), WARP over WireGuard, Xray (the best tested config),
+// Psiphon, Tor over MASQUE, Tor with Snowflake or WebTunnel, dnstt and SSH
+// when set up, then Firefox when an account is there, and keeps the
+// first that works as the session's mode.
+func (s *vpnSession) connect(d *service.Daemon, req tunRequest) error {
+	switch {
+	case s.mode == ModeWarp:
 		return s.connectWarp(warpConnectTime)
-	case ModeMasque:
-		return s.connectMasque(masqueConnectTime, nil)
-	case ModeAuto:
+	case s.mode == ModeMasque:
+		return s.connectMasque(masqueConnectTime, nil, 0)
+	case streamMode(s.mode):
+		limits := map[string]time.Duration{ModeTor: torTime + 20*time.Second, ModeXray: xrayTime, ModePsiphon: psiphonTime, ModeDnstt: dnsttTime, ModeSSH: sshTime}
+		over := req.Tor != nil && req.Tor.OverMasque
+		return s.openStream(s.mode, req, limits[s.mode], over)
+	case s.mode == ModeAuto:
 		s.auto = true
-		h2, h3 := masque.AutoAttempts(masqueFor(runDir).Options().SNI)
-		errM := s.connectMasque(autoMasqueTime, append(h2, h3...))
-		if errM == nil {
-			s.mode = ModeMasque
-			return nil
+		if err := s.connectAuto(req); err == nil || !req.Firefox || s.ctx.Err() != nil {
+			return err
 		}
-		if s.ctx.Err() != nil {
-			return errM
-		}
-		errW := s.connectWarp(autoWarpTime)
-		if errW == nil {
-			s.mode = ModeWarp
-			return nil
-		}
-		if !firefox || s.ctx.Err() != nil {
-			return fmt.Errorf("MASQUE: %v; WARP: %v", errM, errW)
-		}
-		logx.Info("VPN auto: MASQUE and WARP failed, using Firefox")
+		logx.Info("VPN auto: every tunnel failed, using Firefox")
 		s.mode = ModeFirefox
 	}
 	s.fake = tun.NewMobileFakeDNS()
 	d.Connect()
 	return nil
+}
+
+// autoSkip makes Auto pass over steps (the smoke test checks the order).
+var autoSkip = map[string]bool{}
+
+type autoStep struct {
+	name string
+	mode string
+	run  func() error
+}
+
+// autoSteps is Auto's order for this request.
+func (s *vpnSession) autoSteps(req tunRequest) []autoStep {
+	h2, h3 := masque.AutoAttempts(masqueFor(runDir).Options().SNI)
+	steps := []autoStep{
+		{"masque", ModeMasque, func() error { return s.connectMasque(autoMasqueTime, append(h2, h3...), autoMasqueBudget) }},
+		{"warp", ModeWarp, func() error { return s.connectWarp(autoWarpTime) }},
+	}
+	if req.Xray != nil && len(req.Xray.Configs) > 0 && xray.Available() {
+		steps = append(steps, autoStep{"xray", ModeXray, func() error { return s.openStream(ModeXray, req, autoXrayTime, false) }})
+	}
+	if psiphon.Available() {
+		steps = append(steps, autoStep{"psiphon", ModePsiphon, func() error { return s.openStream(ModePsiphon, req, autoPsiphonTime, false) }})
+	}
+	if tor.Available() {
+		steps = append(steps,
+			autoStep{"tor-masque", ModeTor, func() error { return s.openStream(ModeTor, req, autoTorMasque, true) }},
+			autoStep{"tor", ModeTor, func() error { return s.openStream(ModeTor, req, autoTorTime, false) }},
+		)
+	}
+	if req.Dnstt != nil && req.Dnstt.Configured() {
+		steps = append(steps, autoStep{"dnstt", ModeDnstt, func() error { return s.openStream(ModeDnstt, req, autoDnsttTime, false) }})
+	}
+	if req.SSH != nil && req.SSH.Configured() {
+		steps = append(steps, autoStep{"ssh", ModeSSH, func() error { return s.openStream(ModeSSH, req, autoSSHTime, false) }})
+	}
+	return steps
+}
+
+func (s *vpnSession) connectAuto(req tunRequest) error {
+	var errs []string
+	for _, st := range s.autoSteps(req) {
+		if s.ctx.Err() != nil {
+			return s.ctx.Err()
+		}
+		s.step.Store(st.name)
+		start := time.Now()
+		var err error
+		if autoSkip[st.name] {
+			err = errors.New("skipped")
+		} else {
+			err = st.run()
+		}
+		if err == nil {
+			s.mode = st.mode
+			logx.Info("VPN auto: %s connected after %s", st.name, time.Since(start).Round(time.Second))
+			return nil
+		}
+		logx.Info("VPN auto: %s failed after %s err=%s", st.name, time.Since(start).Round(time.Second), logx.Err(err))
+		errs = append(errs, st.name+": "+oneLine(err.Error(), 140))
+	}
+	return errors.New(strings.Join(errs, "; "))
+}
+
+func oneLine(s string, n int) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	if len(s) > n {
+		s = s[:n]
+	}
+	return s
 }
 
 func (s *vpnSession) connectWarp(limit time.Duration) error {
@@ -272,13 +368,13 @@ func (s *vpnSession) connectWarp(limit time.Duration) error {
 	return nil
 }
 
-func (s *vpnSession) connectMasque(limit time.Duration, attempts []masque.Attempt) error {
+func (s *vpnSession) connectMasque(limit time.Duration, attempts []masque.Attempt, per time.Duration) error {
 	e := masqueFor(runDir)
 	ctx, cancel := context.WithTimeout(s.ctx, limit)
 	defer cancel()
 	var err error
 	if attempts != nil {
-		err = e.ConnectWith(ctx, attempts)
+		err = e.ConnectEach(ctx, attempts, per)
 	} else {
 		err = e.Connect(ctx)
 	}
@@ -291,6 +387,9 @@ func (s *vpnSession) connectMasque(limit time.Duration, attempts []masque.Attemp
 }
 
 func (s *vpnSession) closeTunnels() {
+	if p := s.setPath(nil); p != nil {
+		p.Close()
+	}
 	if s.warp != nil {
 		s.warp.Close()
 	}
@@ -381,6 +480,12 @@ func (s *vpnSession) reconnect() {
 		if err := s.masque.Connect(ctx); err != nil {
 			s.setState(StateReconnecting, err.Error())
 		}
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH:
+		if s.redo != nil {
+			if err := s.redo(); err != nil {
+				s.setState(StateReconnecting, err.Error())
+			}
+		}
 	default:
 		if d := daemon(); d != nil {
 			if !d.IsOn() {
@@ -414,6 +519,12 @@ func (s *vpnSession) probe() (int64, error) {
 			return 0, errTunnelDown
 		}
 		c, err = t.DialTCP(ctx, netip.MustParseAddrPort(probeAddr))
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH:
+		p := s.currentPath()
+		if p == nil {
+			return 0, errTunnelDown
+		}
+		c, err = p.Dial(ctx, net.JoinHostPort(probeHost, "80"))
 	default:
 		d := daemon()
 		if d == nil {
@@ -456,16 +567,32 @@ type VPNStatus struct {
 	TotalDown int64  `json:"total_down"`
 	TotalUp   int64  `json:"total_up"`
 	Since     int64  `json:"since,omitempty"`
+	// Via names the path of a stream mode (transport, config, region).
+	Via string `json:"via,omitempty"`
+	// Step is what Auto tries while connecting.
+	Step string `json:"step,omitempty"`
 }
 
 // Status is the running VPN's state, or off.
 func Status() VPNStatus {
 	s := currentVPN()
 	if s == nil {
+		vpnMu.Lock()
+		p := vpnPending
+		vpnMu.Unlock()
+		if p != nil {
+			step, _ := p.step.Load().(string)
+			return VPNStatus{Mode: p.mode, Auto: p.mode == ModeAuto || p.auto, State: StateConnecting, Step: step, Since: p.started.Unix()}
+		}
 		return VPNStatus{State: StateOff}
 	}
 	st, msg := s.stateText()
+	via := ""
+	if p := s.currentPath(); p != nil {
+		via = p.Via()
+	}
 	return VPNStatus{
+		Via:  via,
 		Mode: s.mode, Auto: s.auto, State: st, Error: msg, PingMS: s.ping.Load(),
 		Down: s.down.Load(), Up: s.up.Load(),
 		TotalDown: s.traffic.Down.Load(), TotalUp: s.traffic.Up.Load(),

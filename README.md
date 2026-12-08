@@ -1,9 +1,13 @@
 # Fast VPN
 
-A free VPN for Android with two modes:
+A free VPN for Android with these modes:
 
+- **Auto**: tries the ways below in turn and keeps the first that works.
+- **MASQUE** and **WARP**: Cloudflare WARP over MASQUE (HTTP/2, HTTP/3) or WireGuard, no account needed.
 - **Firefox account**: Mozilla's VPN servers with a free Firefox account (50 GB a month).
-- **WARP**: Cloudflare WARP over WireGuard, no account needed. A WARP+ key is optional.
+- **Xray**: your vless, vmess, trojan and shadowsocks configs and subscriptions, plus a free public list.
+- **Psiphon** and **Tor** (Snowflake, WebTunnel, obfs4, meek, Tor over MASQUE).
+- **DNS tunnel (dnstt)** and **SSH** (direct, HTTP payload, TLS SNI, WebSocket) with your own server.
 
 Persian (RTL) and English, Android 7.0+ (API 24). Kill switch, automatic
 reconnect, connect on boot, Quick Settings tile, Iranian sites directly, split
@@ -20,6 +24,7 @@ tunnel by app, and sharing the VPN with other devices over Wi-Fi or hotspot
 
 ```sh
 ANDROID_NDK_HOME=/path/to/ndk scripts/build-core.sh armeabi-v7a arm64-v8a x86_64
+ANDROID_NDK_HOME=/path/to/ndk scripts/fetch-natives.sh   # libtor.so, libxray.so, libpsiphon.so
 FASTVPN_KEYSTORE_FILE=release.jks FASTVPN_KEYSTORE_PASSWORD=... gradle assembleRelease
 ```
 

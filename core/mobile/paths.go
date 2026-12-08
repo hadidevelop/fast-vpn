@@ -1,0 +1,465 @@
+package mobile
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/armanlife/arman-vpn-client/core/internal/dnstt"
+	"github.com/armanlife/arman-vpn-client/core/internal/logx"
+	"github.com/armanlife/arman-vpn-client/core/internal/masque"
+	"github.com/armanlife/arman-vpn-client/core/internal/netstack"
+	"github.com/armanlife/arman-vpn-client/core/internal/psiphon"
+	"github.com/armanlife/arman-vpn-client/core/internal/sshtun"
+	"github.com/armanlife/arman-vpn-client/core/internal/tor"
+	"github.com/armanlife/arman-vpn-client/core/internal/tun"
+	"github.com/armanlife/arman-vpn-client/core/internal/xray"
+)
+
+// Modes whose flows go as TCP streams to host:port (names resolved at the
+// far end): Tor, Xray, Psiphon, dnstt and SSH. DNS is answered with fake
+// addresses as in Firefox mode; UDP other than DNS is refused, so apps
+// fall back to TCP.
+const (
+	ModeTor     = "tor"
+	ModeXray    = "xray"
+	ModePsiphon = "psiphon"
+	ModeDnstt   = "dnstt"
+	ModeSSH     = "ssh"
+)
+
+func streamMode(m string) bool {
+	switch m {
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH:
+		return true
+	}
+	return false
+}
+
+// streamPath is the connected path of a stream mode.
+type streamPath interface {
+	Dial(ctx context.Context, target string) (net.Conn, error)
+	Close()
+	// Via names the path for the app (transport, config, region).
+	Via() string
+}
+
+// torReq are the Tor settings the app sends.
+type torReq struct {
+	tor.Options
+	// OverMasque runs Tor through a MASQUE tunnel.
+	OverMasque bool `json:"over_masque"`
+}
+
+// xrayReq are the Xray configs the app sends: links or outbound JSON.
+type xrayReq struct {
+	Configs []string `json:"configs"`
+	// Pick is the one config to use; empty tests them and takes the best.
+	Pick string `json:"pick"`
+}
+
+// Time each step may take, in its own mode and in Auto.
+const (
+	torTime          = 240 * time.Second
+	torStepTime      = 120 * time.Second
+	xrayTime         = 60 * time.Second
+	psiphonTime      = 120 * time.Second
+	dnsttTime        = 45 * time.Second
+	sshTime          = 40 * time.Second
+	autoXrayTime     = 45 * time.Second
+	autoPsiphonTime  = 75 * time.Second
+	autoTorMasque    = 90 * time.Second
+	autoTorTime      = 150 * time.Second
+	autoDnsttTime    = 30 * time.Second
+	autoSSHTime      = 30 * time.Second
+	xrayTestEach     = 8 * time.Second
+	xrayTestMax      = 24
+	autoMasqueBudget = 18 * time.Second
+)
+
+// torPath is Tor, maybe through MASQUE.
+type torPath struct {
+	c        *tor.Client
+	upstream net.Listener
+}
+
+func (p *torPath) Dial(ctx context.Context, t string) (net.Conn, error) { return p.c.Dial(ctx, t) }
+func (p *torPath) Close() {
+	p.c.Stop()
+	if p.upstream != nil {
+		_ = p.upstream.Close()
+	}
+}
+func (p *torPath) Via() string {
+	_, _, t := p.c.Progress()
+	if p.upstream != nil {
+		return "masque"
+	}
+	return t
+}
+
+type xrayPath struct {
+	in   *xray.Instance
+	name string
+}
+
+func (p *xrayPath) Dial(ctx context.Context, t string) (net.Conn, error) { return p.in.Dial(ctx, 0, t) }
+func (p *xrayPath) Close()                                               { p.in.Stop() }
+func (p *xrayPath) Via() string                                          { return p.name }
+
+type psiphonPath struct{ c *psiphon.Client }
+
+func (p *psiphonPath) Dial(ctx context.Context, t string) (net.Conn, error) { return p.c.Dial(ctx, t) }
+func (p *psiphonPath) Close()                                               { p.c.Stop() }
+func (p *psiphonPath) Via() string                                          { return p.c.Region() }
+
+type dnsttPath struct {
+	c      *dnstt.Client
+	domain string
+}
+
+func (p *dnsttPath) Dial(ctx context.Context, t string) (net.Conn, error) { return p.c.Dial(ctx, t) }
+func (p *dnsttPath) Close()                                               { p.c.Close() }
+func (p *dnsttPath) Via() string                                          { return p.domain }
+
+type sshPath struct {
+	c    *sshtun.Client
+	host string
+}
+
+func (p *sshPath) Dial(ctx context.Context, t string) (net.Conn, error) { return p.c.Dial(ctx, t) }
+func (p *sshPath) Close()                                               { p.c.Close() }
+func (p *sshPath) Via() string                                          { return p.host }
+
+// check fetches the probe page through a new path.
+func checkPath(ctx context.Context, p streamPath) error {
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	_, err := xray.Probe(cctx, p.Dial)
+	return err
+}
+
+// fetchedBridges are the bridge lines last fetched from Tor's distribution.
+func fetchedBridges() []string {
+	b, err := os.ReadFile(filepath.Join(runDir, "tor", "fetched.txt"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// openTor connects Tor with o: each transport of its plan in turn, or
+// through MASQUE.
+func (s *vpnSession) openTor(ctx context.Context, o torReq) (streamPath, error) {
+	if !tor.Available() {
+		return nil, errors.New("Tor is not in this build")
+	}
+	c := &tor.Client{Dir: filepath.Join(runDir, "tor")}
+	if o.OverMasque {
+		e := masqueFor(runDir)
+		if e.Tunnel() == nil {
+			mctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+			h2, h3 := masque.AutoAttempts(e.Options().SNI)
+			err := e.ConnectEach(mctx, append(h2, h3...), 12*time.Second)
+			cancel()
+			if err != nil {
+				return nil, fmt.Errorf("MASQUE for Tor: %w", err)
+			}
+		}
+		s.masque = e
+		ln, err := tor.ServeUpstream(func(ctx context.Context, target string) (net.Conn, error) {
+			return dialMasque(ctx, e, target)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := c.Start(ctx, tor.Config{Upstream: ln.Addr().String(), Stall: 60 * time.Second}); err != nil {
+			_ = ln.Close()
+			e.Close()
+			s.masque = nil
+			return nil, fmt.Errorf("Tor over MASQUE: %w", err)
+		}
+		return &torPath{c: c, upstream: ln}, nil
+	}
+	plan := tor.Plan(o.Options, fetchedBridges())
+	if len(plan) == 0 {
+		return nil, errors.New("Tor: no bridges")
+	}
+	var errs []string
+	for i, bs := range plan {
+		if ctx.Err() != nil {
+			break
+		}
+		// Each transport gets a fair share of what is left.
+		left := time.Until(deadlineOr(ctx, time.Now().Add(torTime)))
+		sctx, cancel := context.WithTimeout(ctx, left/time.Duration(len(plan)-i))
+		err := c.Start(sctx, tor.Config{Bridges: bs, Stall: 50 * time.Second})
+		cancel()
+		if err == nil {
+			return &torPath{c: c}, nil
+		}
+		errs = append(errs, bs[0].Transport+": "+err.Error())
+		logx.Info("tor: %s failed err=%s", bs[0].Transport, logx.Err(err))
+	}
+	if len(errs) == 0 {
+		return nil, ctx.Err()
+	}
+	return nil, errors.New("Tor: " + strings.Join(errs, "; "))
+}
+
+func deadlineOr(ctx context.Context, d time.Time) time.Time {
+	if dl, ok := ctx.Deadline(); ok {
+		return dl
+	}
+	return d
+}
+
+// dialMasque connects to host:port through the MASQUE tunnel.
+func dialMasque(ctx context.Context, e *masque.Engine, target string) (net.Conn, error) {
+	t := e.Tunnel()
+	if t == nil {
+		return nil, errTunnelDown
+	}
+	ap, err := netip.ParseAddrPort(target)
+	if err != nil {
+		return nil, fmt.Errorf("MASQUE upstream needs an address, got %s", target)
+	}
+	return t.DialTCP(ctx, ap)
+}
+
+// xrayConfigs reads the app's configs, the picked one alone when set.
+func xrayConfigs(r xrayReq) []xray.Config {
+	if r.Pick != "" {
+		if c, err := xray.Parse(r.Pick); err == nil {
+			return []xray.Config{c}
+		}
+	}
+	var out []xray.Config
+	seen := map[string]bool{}
+	for _, l := range r.Configs {
+		if seen[l] {
+			continue
+		}
+		seen[l] = true
+		if c, err := xray.Parse(l); err == nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func xrayDir() string { return filepath.Join(runDir, "xray") }
+
+func openXray(ctx context.Context, r xrayReq) (streamPath, error) {
+	if !xray.Available() {
+		return nil, errors.New("Xray is not in this build")
+	}
+	cs := xrayConfigs(r)
+	if len(cs) == 0 {
+		return nil, errors.New("Xray: no usable config; add one or a subscription")
+	}
+	if len(cs) > 1 {
+		if len(cs) > xrayTestMax {
+			cs = cs[:xrayTestMax]
+		}
+		res, err := xray.Test(ctx, xrayDir(), cs, xrayTestEach)
+		if err != nil {
+			return nil, err
+		}
+		var best []xray.Config
+		for _, t := range res {
+			if t.MS > 0 && len(best) < 1 {
+				best = append(best, cs[t.Index])
+			}
+		}
+		if len(best) == 0 {
+			return nil, fmt.Errorf("Xray: none of %d configs carried traffic", len(cs))
+		}
+		cs = best
+	}
+	in, err := xray.Start(ctx, xrayDir(), cs[:1])
+	if err != nil {
+		return nil, err
+	}
+	p := &xrayPath{in: in, name: cs[0].Name}
+	if err := checkPath(ctx, p); err != nil {
+		p.Close()
+		return nil, fmt.Errorf("Xray %s: %w", cs[0].Name, err)
+	}
+	return p, nil
+}
+
+func openPsiphon(ctx context.Context, o psiphon.Options) (streamPath, error) {
+	if !psiphon.Available() {
+		return nil, errors.New("Psiphon is not in this build")
+	}
+	c := &psiphon.Client{Dir: filepath.Join(runDir, "psiphon")}
+	if err := c.Start(ctx, o); err != nil {
+		return nil, err
+	}
+	return &psiphonPath{c: c}, nil
+}
+
+func openDnstt(ctx context.Context, o dnstt.Options) (streamPath, error) {
+	c := &dnstt.Client{}
+	if err := c.Connect(ctx, o); err != nil {
+		return nil, err
+	}
+	p := &dnsttPath{c: c, domain: o.Domain}
+	if err := checkPath(ctx, p); err != nil {
+		p.Close()
+		return nil, fmt.Errorf("dnstt: %w", err)
+	}
+	return p, nil
+}
+
+func openSSH(ctx context.Context, o sshtun.Options) (streamPath, error) {
+	c := &sshtun.Client{}
+	if err := c.Connect(ctx, o); err != nil {
+		return nil, err
+	}
+	p := &sshPath{c: c, host: o.Host}
+	if err := checkPath(ctx, p); err != nil {
+		p.Close()
+		return nil, fmt.Errorf("SSH: %w", err)
+	}
+	return p, nil
+}
+
+// openStream connects a stream mode within limit and keeps it as the
+// session's path; redo reconnects it the same way.
+func (s *vpnSession) openStream(mode string, req tunRequest, limit time.Duration, overMasque bool) error {
+	open := func(ctx context.Context) (streamPath, error) {
+		switch mode {
+		case ModeTor:
+			o := torReq{}
+			if req.Tor != nil {
+				o = *req.Tor
+			}
+			if s.auto {
+				o.OverMasque = overMasque
+				o.Options = tor.Options{Transport: "", Bridges: o.Bridges}
+			}
+			return s.openTor(ctx, o)
+		case ModeXray:
+			r := xrayReq{}
+			if req.Xray != nil {
+				r = *req.Xray
+			}
+			if s.auto {
+				r.Pick = ""
+			}
+			return openXray(ctx, r)
+		case ModePsiphon:
+			o := psiphon.Options{}
+			if req.Psiphon != nil {
+				o = *req.Psiphon
+			}
+			return openPsiphon(ctx, o)
+		case ModeDnstt:
+			if req.Dnstt == nil {
+				return nil, errors.New("dnstt is not set up")
+			}
+			return openDnstt(ctx, *req.Dnstt)
+		case ModeSSH:
+			if req.SSH == nil {
+				return nil, errors.New("SSH is not set up")
+			}
+			return openSSH(ctx, *req.SSH)
+		}
+		return nil, fmt.Errorf("unknown mode %s", mode)
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, limit)
+	defer cancel()
+	p, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	s.path = p
+	s.fake = tun.NewMobileFakeDNS()
+	s.redo = func() error {
+		ctx, cancel := context.WithTimeout(s.ctx, limit)
+		defer cancel()
+		np, err := open(ctx)
+		if err != nil {
+			return err
+		}
+		old := s.setPath(np)
+		if old != nil {
+			old.Close()
+		}
+		return nil
+	}
+	return nil
+}
+
+func (s *vpnSession) currentPath() streamPath {
+	s.pathMu.Lock()
+	defer s.pathMu.Unlock()
+	return s.path
+}
+
+func (s *vpnSession) setPath(p streamPath) streamPath {
+	s.pathMu.Lock()
+	defer s.pathMu.Unlock()
+	old := s.path
+	s.path = p
+	return old
+}
+
+// streamHandler carries flows through the session's stream path.
+type streamHandler struct{ s *vpnSession }
+
+var errNoUDP = errors.New("this mode carries no UDP")
+
+func (h *streamHandler) DialTCP(ctx context.Context, _, dst netip.AddrPort) (net.Conn, error) {
+	target, ok := h.s.fake.Target(dst)
+	if !ok {
+		return nil, errForgotten
+	}
+	p := h.s.currentPath()
+	if p == nil {
+		return nil, errTunnelDown
+	}
+	dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return p.Dial(dctx, target)
+}
+
+func (h *streamHandler) DialUDP(context.Context, netip.AddrPort, netip.AddrPort) (netstack.PacketConn, error) {
+	return nil, errNoUDP
+}
+
+func (h *streamHandler) DNS(q []byte) ([]byte, error) { return h.s.fake.Answer(q) }
+
+// pathClient is an HTTP client that goes through the running VPN's path
+// or tunnel when there is one, else directly.
+func pathClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	if s := currentVPN(); s != nil {
+		tr.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			if p := s.currentPath(); p != nil {
+				return p.Dial(ctx, addr)
+			}
+			if s.tunnel() != nil {
+				return dialTunnel(ctx, s, addr)
+			}
+			return (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, "tcp", addr)
+		}
+	}
+	return &http.Client{Transport: tr, Timeout: 60 * time.Second}
+}

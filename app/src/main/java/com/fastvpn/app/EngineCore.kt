@@ -57,9 +57,20 @@ data class MasqueInfo(
     val error: String,
 )
 
+// What a test of an Xray config found.
+data class XrayResult(val index: Int, val name: String, val ping: Long, val error: String)
+
+// Configs read from text, a file or a subscription.
+data class XrayParsed(val configs: List<XrayConfig>, val skipped: Int, val error: String)
+
+// Which helper programs this build has.
+data class ModesAvailable(val tor: Boolean = true, val xray: Boolean = true, val psiphon: Boolean = true)
+
 data class CoreStatus(
     val mode: String,
     val auto: Boolean,
+    val via: String = "",
+    val step: String = "",
     val state: String,
     val error: String,
     val pingMs: Long,
@@ -402,13 +413,15 @@ object EngineCore {
         mtu: Int,
         masque: MasqueOptions? = null,
         firefox: Boolean = false,
+        extra: JSONObject? = null,
     ): String? =
         withContext(Dispatchers.IO) {
             val socket = LocalSocket()
             try {
                 socket.connect(LocalSocketAddress(tunSocket(context).absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
-                // Auto may try MASQUE and WARP in turn before it answers.
-                socket.soTimeout = 150_000
+                // Auto may try every way in turn before it answers; the core
+                // bounds each step, so this is only a last guard.
+                socket.soTimeout = 900_000
                 socket.setFileDescriptorsForSend(arrayOf(tun.fileDescriptor))
                 val req = JSONObject().put("mode", mode).put("mtu", mtu).put("firefox", firefox)
                 if (masque != null) {
@@ -418,6 +431,7 @@ object EngineCore {
                             .put("prefer_ipv6", true).put("iran", true),
                     )
                 }
+                extra?.keys()?.forEach { k -> req.put(k, extra.get(k)) }
                 val line = req.toString() + "\n"
                 socket.outputStream.write(line.toByteArray())
                 socket.outputStream.flush()
@@ -454,6 +468,8 @@ object EngineCore {
         return CoreStatus(
             mode = j.optString("mode"),
             auto = j.optBoolean("auto"),
+            via = j.optString("via"),
+            step = j.optString("step"),
             state = j.optString("state"),
             error = j.optString("error"),
             pingMs = j.optLong("ping_ms", -1),
@@ -494,6 +510,46 @@ object EngineCore {
             error = j.optString("error"),
         )
     }
+
+    suspend fun modes(): ModesAvailable {
+        val j = JSONObject(api("GET", "/api/mobile/modes"))
+        return ModesAvailable(j.optBoolean("tor"), j.optBoolean("xray"), j.optBoolean("psiphon"))
+    }
+
+    private fun parsed(j: JSONObject, fromSub: Boolean): XrayParsed {
+        val a = j.optJSONArray("configs") ?: JSONArray()
+        return XrayParsed(
+            (0 until a.length()).map {
+                val o = a.getJSONObject(it)
+                XrayConfig(o.optString("link"), o.optString("name"), o.optString("protocol"), fromSub)
+            }.filter { it.link.isNotBlank() },
+            j.optInt("skipped"),
+            j.optString("error"),
+        )
+    }
+
+    suspend fun xrayParse(text: String): XrayParsed =
+        parsed(JSONObject(api("POST", "/api/mobile/xray/parse", JSONObject().put("text", text))), false)
+
+    suspend fun xrayFetch(url: String): XrayParsed =
+        parsed(JSONObject(api("POST", "/api/mobile/xray/fetch", JSONObject().put("url", url), timeoutMs = 90_000)), true)
+
+    suspend fun xrayTest(links: List<String>): List<XrayResult> {
+        val j = JSONObject(api("POST", "/api/mobile/xray/test", JSONObject().put("configs", JSONArray(links)), timeoutMs = 90_000))
+        val a = j.optJSONArray("results") ?: JSONArray()
+        return (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            XrayResult(o.optInt("index"), o.optString("name"), o.optLong("ping_ms", -1), o.optString("error"))
+        }
+    }
+
+    // Bridges from Tor's distribution for Iran; the number now kept.
+    suspend fun torFetchBridges(): Pair<Int, String> {
+        val j = JSONObject(api("POST", "/api/mobile/tor/bridges", JSONObject().put("country", "ir"), timeoutMs = 90_000))
+        return j.optInt("fetched") to j.optString("error")
+    }
+
+    suspend fun torFetched(): Int = JSONObject(api("GET", "/api/mobile/tor")).optInt("fetched")
 
     suspend fun warp(): WarpInfo = parseWarp(JSONObject(api("GET", "/api/mobile/warp")))
 
