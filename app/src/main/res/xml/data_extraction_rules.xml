@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+. Account data, the WARP identity and the wrapped data key
+     never leave the phone; only plain settings are backed up. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="engine" />
+        <exclude domain="sharedpref" path="private.xml" />
+        <exclude domain="sharedpref" path="vault.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="engine" />
+        <exclude domain="sharedpref" path="private.xml" />
+        <exclude domain="sharedpref" path="vault.xml" />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,3 +1,4 @@
-# R8 is off. If enabled, keep the gomobile bindings.
--keep class go.** { *; }
--keep class libv2ray.** { *; }
+# R8 is off. If enabled, keep the WebView bridge.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

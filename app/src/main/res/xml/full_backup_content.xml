@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older; same rules as data_extraction_rules.xml. -->
+<full-backup-content>
+    <exclude domain="file" path="engine" />
+    <exclude domain="sharedpref" path="private.xml" />
+    <exclude domain="sharedpref" path="vault.xml" />
+</full-backup-content>

@@ -4,56 +4,57 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
+import android.net.IpPrefix
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
+import com.fastvpn.app.ui.Countries
+import com.fastvpn.app.ui.Format
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.InetAddress
 
 class FastVpnService : VpnService() {
     companion object {
         const val ACTION_CONNECT = "com.fastvpn.app.CONNECT"
         const val ACTION_DISCONNECT = "com.fastvpn.app.DISCONNECT"
-
-        const val ACTION_SWITCH = "com.fastvpn.app.SWITCH"
+        const val ACTION_RESTART = "com.fastvpn.app.RESTART"
         private const val TAG = "FastVpn"
         private const val NOTIF_ID = 1
         private const val CHANNEL_ID = "fastvpn_status"
-        private const val RETRY_DELAY_MS = 10_000L
-        private const val STATS_INTERVAL_MS = 1_000L
         private const val HOLDER = "vpn"
-
-        private const val ENGINE_CONNECT_TIMEOUT_MS = 75_000L
         private const val STOP_TIMEOUT_MS = 6_000L
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // How a session ended: what to tell the user, and whether trying again
+    // can help.
+    private class Ended(val errorRes: Int, val detail: String = "", val retry: Boolean = true)
 
-    private val detached = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
     private var tun: ParcelFileDescriptor? = null
@@ -64,158 +65,180 @@ class FastVpnService : VpnService() {
     @Volatile
     private var stopping = false
 
-    private var candidates: List<VlessServer> = emptyList()
-    private var current = -1
-
-    private var net: NetId = NetId("none", "", NetId.Type.NONE)
-
+    private var engineHeld = false
     private var sessionStart = 0L
-    private var upTotal = 0L
-    private var downTotal = 0L
+    private var lastNotif = ""
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(Lang.wrap(base))
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_DISCONNECT) {
-            restartAfterStop = false
-            if (job == null && !stopping) {
-                // Nothing running: the service may have been started only for this intent.
-                stopSelf()
-                if (VpnState.state.value.status != Status.DISCONNECTED) VpnState.disconnected()
-            } else {
-                stopVpn(0)
-            }
-            return START_NOT_STICKY
-        }
         AppSettings.init(this)
+        when (intent?.action) {
+            ACTION_DISCONNECT -> {
+                if (job == null && !stopping) {
+                    stopForegroundCompat()
+                    stopSelf()
+                    if (VpnState.isActive) VpnState.disconnected()
+                } else {
+                    stop(0)
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_RESTART -> {
+                val running = job
+                if (running?.isActive == true && !stopping) {
+                    job = scope.launch {
+                        running.cancelAndJoin()
+                        runCatching { EngineCore.stopVpn() }
+                        run()
+                    }
+                }
+                return START_STICKY
+            }
+        }
+        // ACTION_CONNECT, the always-on VPN (android.net.VpnService), or a
+        // restart of the service by the system.
         if (!goForeground()) {
             VpnState.disconnected(R.string.err_generic)
             stopSelf()
             return START_NOT_STICKY
         }
-        if (stopping) {
-            // A connect that arrives while the previous session is still shutting down.
-            restartAfterStop = true
-            return START_NOT_STICKY
-        }
-        val running = job
-        if (running?.isActive == true) {
-            if (intent?.action == ACTION_SWITCH) {
-                job = scope.launch {
-                    running.cancelAndJoin()
-                    run()
-                }
-            }
-            return START_NOT_STICKY
-        }
-        mode = AppSettings.value.mode
-        VpnState.start(mode)
+        if (stopping || job?.isActive == true) return START_STICKY
+        VpnState.start(AppSettings.value.mode)
         job = scope.launch { run() }
-        return START_NOT_STICKY
-    }
-
-    @Volatile
-    private var restartAfterStop = false
-
-    private fun goForeground(): Boolean = try {
-        val n = buildNotification(getString(R.string.status_fetching))
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, n)
-        }
-        true
-    } catch (e: Exception) {
-        Log.e(TAG, "startForeground failed", e)
-        false
+        return START_STICKY
     }
 
     override fun onRevoke() {
-        Log.w(TAG, "VPN permission revoked / another VPN started")
-        stopVpn(0)
+        Log.w(TAG, "VPN revoked or another VPN started")
+        stop(0)
     }
 
     override fun onDestroy() {
         scope.cancel()
-        detached.cancel()
-        // stopLoop can block for a while; keep it off the main thread.
-        Thread({ CoreBridge.stop() }, "core-stop").start()
         stopWatchingNetwork()
-        releaseEngineAsync()
+        if (engineHeld) {
+            engineHeld = false
+            CoroutineScope(Dispatchers.IO).launch {
+                withTimeoutOrNull(STOP_TIMEOUT_MS) { EngineCore.stopVpn() }
+                EngineCore.release(HOLDER)
+            }
+        }
         closeTun()
-        if (VpnState.state.value.status != Status.DISCONNECTED) VpnState.disconnected()
+        if (VpnState.isActive) VpnState.disconnected()
         super.onDestroy()
     }
 
-    @Volatile
-    private var mode = ConnectionMode.VLESS
-
+    // Runs sessions until the user stops, reconnecting with growing pauses.
     private suspend fun run() {
-        if (mode == ConnectionMode.MOZILLA) runEngine() else runConnection()
+        var pause = Config.RECONNECT_MIN_MS
+        while (scope.isActive) {
+            val mode = AppSettings.value.mode
+            val ended = try {
+                session(mode)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.e(TAG, "session failed", e)
+                Ended(R.string.err_generic, e.message.orEmpty())
+            }
+            val s = AppSettings.value
+            if (!ended.retry || !s.autoReconnect) {
+                stop(ended.errorRes, ended.detail)
+                return
+            }
+            runCatching { EngineCore.stopVpn() }
+            // With the kill switch the TUN stays and nothing leaves outside
+            // the tunnel while it is down.
+            if (!s.killSwitch) closeTun()
+            VpnState.set(Status.RECONNECTING, blocked = tun != null)
+            updateNotification(getString(if (tun != null) R.string.status_blocked else R.string.status_reconnecting))
+            delay(pause)
+            pause = (pause * 2).coerceAtMost(Config.RECONNECT_MAX_MS)
+        }
     }
 
-    private suspend fun runEngine() {
+    private suspend fun session(mode: ConnectionMode): Ended {
+        if (!EngineCore.isAvailable(this)) return Ended(R.string.err_engine_missing, retry = false)
+        updateNotification(getString(R.string.status_starting_engine))
         try {
-            VpnState.set(Status.FETCHING)
-            updateNotification(getString(R.string.status_starting_engine))
-            if (!EngineCore.isAvailable(this)) {
-                stopVpn(R.string.err_engine_missing)
-                return
-            }
-            engineHeld = true
             EngineCore.acquire(this, HOLDER)
-            if (EngineCore.accounts().none { it.enabled }) {
-                stopVpn(R.string.err_no_account)
-                return
+            engineHeld = true
+        } catch (e: EngineException) {
+            return Ended(R.string.err_engine_stopped, e.message.orEmpty())
+        }
+        val s = AppSettings.value
+        var routes: IranRoutes? = null
+        when (mode) {
+            ConnectionMode.FIREFOX -> {
+                if (EngineCore.accounts().none { it.enabled }) return Ended(R.string.err_no_account, retry = false)
+                runCatching { EngineCore.setIranDirect(s.bypassIran) }
+                EngineCore.command("net 1")
+                EngineCore.command("on")
             }
-            watchNetwork()
-            EngineCore.command("net 1")
-            EngineCore.command("on")
-
-            VpnState.set(Status.CONNECTING)
-            updateNotification(getString(R.string.status_connecting))
-            if (tun == null) tun = establishTun()
-            val fd = tun?.fd
-            if (fd == null) {
-                stopVpn(R.string.err_vpn_permission)
-                return
+            ConnectionMode.WARP -> {
+                runCatching { EngineCore.warpEndpoint(s.warpEndpoint) }
+                if (s.bypassIran) routes = runCatching { EngineCore.iranRoutes() }.getOrNull()
             }
-            CoreBridge.init(this)
-            CoreBridge.stop()
-            runCatching { EngineCore.command("untun") }
-            val (host, port, user, pass) = EngineCore.openTun(Config.VPN_MTU)
-            CoreBridge.start(XrayConfig.forEngine(host, port.toInt(), user, pass), fd)
+        }
+        VpnState.set(Status.CONNECTING, blocked = false)
+        updateNotification(getString(R.string.status_connecting))
+        val pfd = tun ?: establishTun(mode, routes)?.also { tun = it }
+            ?: return Ended(R.string.err_vpn_permission, retry = false)
+        watchNetwork()
+        val mtu = if (mode == ConnectionMode.WARP) Config.MTU_WARP else Config.MTU_FIREFOX
+        val wire = if (mode == ConnectionMode.WARP) "warp" else "firefox"
+        EngineCore.sendTun(this, pfd, wire, mtu)?.let { err ->
+            return Ended(if (mode == ConnectionMode.WARP) R.string.err_warp_failed else R.string.err_tun_failed, err)
+        }
+        return monitor(mode)
+    }
 
-            val deadline = android.os.SystemClock.elapsedRealtime() + ENGINE_CONNECT_TIMEOUT_MS
-            var ping = -1L
-            while (ping <= 0) {
-                currentCoroutineContext().ensureActive()
-                ping = timed(Config.CONNECT_TIMEOUT_MS * 2) { CoreBridge.measureRunning() }
-                if (ping > 0) break
-                val st = EngineCore.state()
-                if (!st.running) {
-                    stopVpn(R.string.err_engine_stopped)
-                    return
+    // Follows the core's state each second until the session ends.
+    private suspend fun monitor(mode: ConnectionMode): Ended {
+        var named = false
+        var tick = 0
+        while (true) {
+            delay(Config.STATUS_INTERVAL_MS)
+            tick++
+            val st = try {
+                EngineCore.mobileStatus()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!EngineCore.isRunning) return Ended(R.string.err_engine_stopped)
+                continue
+            }
+            if (st.state == "off" || st.state.isEmpty()) return Ended(R.string.err_tun_failed)
+            if (mode == ConnectionMode.FIREFOX && !st.coreOn) {
+                val code = engineFailure()
+                val retry = code in setOf("no_network", "unreachable", "server", "", "waiting_for_network", "other")
+                return Ended(EngineErrors.messageFor(code), engineDetail, retry)
+            }
+            VpnState.stats(st.pingMs, st.down, st.up, st.totalDown, st.totalUp)
+            when (st.state) {
+                "connected" -> {
+                    if (sessionStart == 0L) sessionStart = SystemClock.elapsedRealtime()
+                    if (!named || tick % 15 == 0 || VpnState.state.value.status != Status.CONNECTED) {
+                        val (name, code) = locationName(mode)
+                        VpnState.connected(name, code, sessionStart)
+                        named = true
+                    }
+                    updateNotification(
+                        getString(R.string.notif_speed, Format.speed(st.down), Format.speed(st.up)),
+                        title = getString(R.string.notif_connected, VpnState.state.value.server),
+                    )
                 }
-                if (!st.on || android.os.SystemClock.elapsedRealtime() > deadline) {
-                    val code = engineFailure()
-                    stopVpn(EngineErrors.messageFor(code), engineDetail)
-                    return
+                "reconnecting" -> {
+                    VpnState.set(Status.RECONNECTING, blocked = true)
+                    updateNotification(getString(R.string.status_blocked))
                 }
-                delay(1_500)
+                else -> {
+                    if (VpnState.state.value.status != Status.CONNECTING) VpnState.set(Status.CONNECTING)
+                }
             }
-            if (sessionStart == 0L) sessionStart = android.os.SystemClock.elapsedRealtime()
-            val name = engineLocationName()
-            VpnState.connected(name, "moz", ping, sessionStart)
-            updateNotification(getString(R.string.notif_connected, name))
-
-            coroutineScope {
-                launch { statsLoop() }
-                engineMonitor()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Log.e(TAG, "Mozilla mode failed", e)
-            stopVpn(R.string.err_generic, e.message.orEmpty())
         }
     }
 
@@ -233,70 +256,123 @@ class FastVpnService : VpnService() {
         ""
     }
 
-    private suspend fun engineLocationName(): String = try {
-        val st = EngineCore.status()
-        val proxy = st.optJSONObject("proxy")
-        val exit = st.optJSONObject("exit")
-        listOf(
-            proxy?.optString("country_name").orEmpty(),
-            exit?.optString("country_name").orEmpty(),
-            st.optString("selection_name"),
-        ).firstOrNull { it.isNotBlank() } ?: getString(R.string.mozilla_servers)
-    } catch (e: Exception) {
-        getString(R.string.mozilla_servers)
-    }
-
-    private suspend fun engineMonitor() {
-        var fails = 0
-        var named = false
-        while (true) {
-            delay(Config.PING_INTERVAL_MS)
-            val st = EngineCore.state()
-            if (!st.running) {
-                stopVpn(R.string.err_engine_stopped)
-                return
-            }
-            if (!st.on) {
-                val code = engineFailure()
-                stopVpn(EngineErrors.messageFor(code), engineDetail)
-                return
-            }
-            if (!named || st.country.isNotEmpty()) {
-                val name = engineLocationName()
-                if (name != VpnState.state.value.server) {
-                    VpnState.connected(name, "moz", VpnState.state.value.pingMs, sessionStart)
-                    updateNotification(getString(R.string.notif_connected, name))
-                }
-                named = true
-            }
-            val p = timed(Config.CONNECT_TIMEOUT_MS) { CoreBridge.measureRunning() }
-            if (p > 0) {
-                fails = 0
-                VpnState.ping(p)
-            } else {
-                fails++
-                VpnState.ping(-1)
-                if (fails >= Config.PING_FAILS_BEFORE_SWITCH) {
-                    runCatching { EngineCore.api("POST", "/api/retry", org.json.JSONObject()) }
-                    fails = 0
-                }
-            }
+    // The place the traffic leaves from: the country in the phone's language,
+    // and the city only when the server names one.
+    private suspend fun locationName(mode: ConnectionMode): Pair<String, String> {
+        if (mode == ConnectionMode.WARP) {
+            val w = runCatching { EngineCore.warp() }.getOrNull()
+            val label = getString(R.string.mode_warp) + if (w?.plus == true) " +" else ""
+            return label to "warp"
+        }
+        return try {
+            val st = EngineCore.status()
+            val proxy = st.optJSONObject("proxy")
+            val exit = st.optJSONObject("exit")
+            val code = proxy?.optString("country_code").orEmpty().ifEmpty { exit?.optString("country_code").orEmpty() }
+            val city = proxy?.optString("city_name").orEmpty().ifEmpty { exit?.optString("city").orEmpty() }
+            val fallback = proxy?.optString("country_name").orEmpty().ifEmpty { getString(R.string.mozilla_servers) }
+            Countries.label(this, code, city, fallback) to code.lowercase()
+        } catch (e: Exception) {
+            getString(R.string.mozilla_servers) to ""
         }
     }
 
-    @Volatile
-    private var engineHeld = false
-
-    private fun releaseEngineAsync() {
-        if (!engineHeld) return
-        engineHeld = false
-        CoroutineScope(Dispatchers.IO).launch {
-            withTimeoutOrNull(STOP_TIMEOUT_MS) {
-                runCatching { EngineCore.command("untun") }
-                runCatching { EngineCore.command("off") }
+    private fun establishTun(mode: ConnectionMode, routes: IranRoutes?): ParcelFileDescriptor? {
+        val s = AppSettings.value
+        val b = Builder()
+            .setSession(getString(R.string.app_name))
+            .setMtu(if (mode == ConnectionMode.WARP) Config.MTU_WARP else Config.MTU_FIREFOX)
+            .addAddress(Config.VPN_ADDRESS, Config.VPN_PREFIX)
+            // IPv6 into the tunnel too, so it cannot leak around it.
+            .addAddress(Config.VPN_ADDRESS_V6, Config.VPN_PREFIX_V6)
+            .addRoute("::", 0)
+        if (mode == ConnectionMode.WARP) Config.WARP_DNS.forEach { b.addDnsServer(it) } else b.addDnsServer(Config.VPN_DNS)
+        addRoutes(b, mode, routes)
+        when (s.splitMode) {
+            SplitMode.ONLY -> {
+                var any = false
+                for (app in s.splitApps) {
+                    if (app == packageName) continue
+                    try {
+                        b.addAllowedApplication(app)
+                        any = true
+                    } catch (_: PackageManager.NameNotFoundException) {
+                    }
+                }
+                if (!any) excludeSelf(b)
             }
-            runCatching { EngineCore.release(HOLDER) }
+            else -> {
+                excludeSelf(b)
+                if (s.splitMode == SplitMode.EXCLUDE) {
+                    for (app in s.splitApps) {
+                        try {
+                            b.addDisallowedApplication(app)
+                        } catch (_: PackageManager.NameNotFoundException) {
+                        }
+                    }
+                }
+            }
         }
+        if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
+        b.setConfigureIntent(mainActivityIntent())
+        return try {
+            b.establish()
+        } catch (e: Exception) {
+            Log.e(TAG, "establish failed", e)
+            null
+        }
+    }
+
+    // The core runs in the app's own process user, so leaving the app out
+    // keeps the core's connections outside the VPN.
+    private fun excludeSelf(b: Builder) {
+        try {
+            b.addDisallowedApplication(packageName)
+        } catch (e: PackageManager.NameNotFoundException) {
+            Log.e(TAG, "cannot exclude own package", e)
+        }
+    }
+
+    // WARP with Iranian sites directly: Android 13+ leaves Iran's networks
+    // out; older versions only route everything else, minus Iran's smaller
+    // blocks (iproutes in the core).
+    private fun addRoutes(b: Builder, mode: ConnectionMode, routes: IranRoutes?) {
+        if (mode != ConnectionMode.WARP || routes == null) {
+            b.addRoute("0.0.0.0", 0)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            b.addRoute("0.0.0.0", 0)
+            for (r in routes.exclude) {
+                val (ip, bits) = splitPrefix(r) ?: continue
+                runCatching { b.excludeRoute(IpPrefix(InetAddress.getByName(ip), bits)) }
+            }
+            return
+        }
+        var added = 0
+        for (r in routes.include) {
+            val (ip, bits) = splitPrefix(r) ?: continue
+            if (runCatching { b.addRoute(ip, bits) }.isSuccess) added++
+        }
+        if (added == 0) b.addRoute("0.0.0.0", 0)
+        // The DNS servers must be routed into the tunnel whatever happens.
+        Config.WARP_DNS.forEach { runCatching { b.addRoute(it, 32) } }
+    }
+
+    private fun splitPrefix(s: String): Pair<String, Int>? {
+        val i = s.indexOf('/')
+        if (i <= 0) return null
+        val bits = s.substring(i + 1).toIntOrNull() ?: return null
+        return s.substring(0, i) to bits
+    }
+
+    private fun closeTun() {
+        try {
+            tun?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "close tun", e)
+        }
+        tun = null
     }
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -311,10 +387,7 @@ class FastVpnService : VpnService() {
                 if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return
                 val changed = current != null && current != network
                 current = network
-                try {
-                    setUnderlyingNetworks(arrayOf(network))
-                } catch (_: Exception) {
-                }
+                runCatching { setUnderlyingNetworks(arrayOf(network)) }
                 if (changed) scope.launch { runCatching { EngineCore.command("net 1") } }
             }
 
@@ -325,12 +398,12 @@ class FastVpnService : VpnService() {
             }
         }
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val req = android.net.NetworkRequest.Builder()
+            if (Build.VERSION.SDK_INT >= 31) {
+                val req = NetworkRequest.Builder()
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                     .build()
-                cm.registerBestMatchingNetworkCallback(req, cb, android.os.Handler(mainLooper))
+                cm.registerBestMatchingNetworkCallback(req, cb, Handler(Looper.getMainLooper()))
             } else {
                 cm.registerDefaultNetworkCallback(cb)
             }
@@ -343,258 +416,32 @@ class FastVpnService : VpnService() {
     private fun stopWatchingNetwork() {
         val cb = networkCallback ?: return
         networkCallback = null
-        try {
-            getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb)
-        } catch (_: Exception) {
-        }
+        runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) }
     }
 
-    private suspend fun runConnection() {
-        try {
-            VpnState.set(Status.FETCHING)
-            CoreBridge.init(this)
-
-            val servers = detached.async { Subscription.loadServers(this@FastVpnService) }.await()
-            Log.i(TAG, "${servers.size} usable servers")
-            if (servers.isEmpty()) {
-                stopVpn(R.string.err_no_servers, Subscription.lastError)
-                return
-            }
-            ServerList.setServers(servers)
-
-            net = NetInfo.current(this)
-            val manualKey = ServerMemory.manual(this)
-            val manual = servers.firstOrNull { it.key == manualKey }
-            val remembered = ServerMemory.bestFor(this, net.key)?.let { k -> servers.firstOrNull { it.key == k } }
-            val preferred = manual ?: remembered
-            Log.i(TAG, "network ${net.key}, manual=${manual?.name}, remembered=${remembered?.name}")
-
-            var connected = false
-            var rankLater = false
-            if (preferred != null) {
-                VpnState.set(Status.CONNECTING)
-                updateNotification(getString(R.string.status_connecting))
-                if (tun == null) tun = establishTun()
-                if (tun == null) {
-                    stopVpn(R.string.err_vpn_permission)
-                    return
-                }
-                candidates = listOf(preferred)
-                connected = connectFrom(0)
-                if (connected) {
-                    candidates = listOf(preferred) + servers.filter { it.key != preferred.key }
-                    current = 0
-                    rankLater = true
-                } else if (preferred === remembered) {
-                    ServerMemory.forget(this, net.key, preferred.key)
-                }
-            }
-
-            if (!connected) {
-                currentCoroutineContext().ensureActive()
-                VpnState.set(Status.TESTING)
-                updateNotification(getString(R.string.status_testing))
-                val ranked = rank(servers)
-
-                candidates = if (preferred != null) {
-                    ranked.filter { it.key != preferred.key } + preferred
-                } else ranked
-
-                currentCoroutineContext().ensureActive()
-                VpnState.set(Status.CONNECTING)
-                updateNotification(getString(R.string.status_connecting))
-                if (tun == null) tun = establishTun()
-                if (tun == null) {
-                    stopVpn(R.string.err_vpn_permission)
-                    return
-                }
-                if (!connectFrom(0)) {
-                    stopVpn(R.string.err_all_failed)
-                    return
-                }
-            }
-            coroutineScope {
-                launch { statsLoop() }
-                if (rankLater && preferred != null) {
-                    val ranked = rank(servers)
-                    candidates = listOf(preferred) + ranked.filter { it.key != preferred.key }
-                    current = 0
-                }
-                monitor()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Log.e(TAG, "connection failed", e)
-            stopVpn(R.string.err_generic)
-        }
-    }
-
-    private suspend fun statsLoop() {
-        var last = android.os.SystemClock.elapsedRealtime()
-        while (true) {
-            delay(STATS_INTERVAL_MS)
-            val now = android.os.SystemClock.elapsedRealtime()
-            val dt = (now - last).coerceAtLeast(1)
-            last = now
-            val t = detached.async { CoreBridge.takeTraffic() }.await() ?: continue
-            upTotal += t.first
-            downTotal += t.second
-            VpnState.traffic(t.first * 1000 / dt, t.second * 1000 / dt, upTotal, downTotal)
-        }
-    }
-
-    private suspend fun rank(servers: List<VlessServer>): List<VlessServer> = coroutineScope {
-        val sem = Semaphore(Config.MAX_PARALLEL_TESTS)
-        val results = servers.map { s ->
-            async {
-                sem.withPermit {
-                    ServerList.setPing(s.key, ServerList.PING_TESTING)
-                    val p = timed(Config.SERVER_TEST_TIMEOUT_MS) { CoreBridge.measureServer(s) }
-                    ServerList.setPing(s.key, if (p > 0) p else ServerList.PING_FAILED)
-                    s to p
-                }
-            }
-        }.awaitAll()
-        results.forEach { Log.i(TAG, "test ${it.first.name}: ${it.second} ms") }
-        val ok = results.filter { it.second > 0 }.sortedBy { it.second }.map { it.first }
-        (ok.ifEmpty { servers }).take(Config.MAX_CANDIDATES)
-    }
-
-    private suspend fun connectFrom(start: Int): Boolean {
-        val fd = tun?.fd ?: return false
-        for (i in start until candidates.size) {
-            currentCoroutineContext().ensureActive()
-            val s = candidates[i]
-            VpnState.set(Status.CONNECTING)
-            CoreBridge.stop()
-            try {
-                CoreBridge.start(XrayConfig.forTun(s), fd)
-            } catch (e: Exception) {
-                Log.w(TAG, "core start failed for ${s.name}: ${e.message}")
-                continue
-            }
-            if (!CoreBridge.isRunning) continue
-            currentCoroutineContext().ensureActive()
-
-            val ping = timed(Config.CONNECT_TIMEOUT_MS) { CoreBridge.measureRunning() }
-            if (ping > 0) {
-                current = i
-                if (sessionStart == 0L) sessionStart = android.os.SystemClock.elapsedRealtime()
-                VpnState.connected(s.name, s.key, ping, sessionStart)
-                ServerList.setPing(s.key, ping)
-                ServerMemory.remember(this, net.key, s.key, ping)
-                updateNotification(getString(R.string.notif_connected, s.name))
-                return true
-            }
-            Log.w(TAG, "${s.name} passed no traffic in ${Config.CONNECT_TIMEOUT_MS} ms, trying next")
-        }
-        CoreBridge.stop()
-        return false
-    }
-
-    private suspend fun monitor() {
-        var fails = 0
-        while (true) {
-            delay(Config.PING_INTERVAL_MS)
-            val p = timed(Config.CONNECT_TIMEOUT_MS) { CoreBridge.measureRunning() }
-            if (p > 0) {
-                fails = 0
-                VpnState.ping(p)
-                VpnState.state.value.serverKey.takeIf { it.isNotEmpty() }?.let { ServerList.setPing(it, p) }
-                continue
-            }
-            fails++
-            VpnState.ping(-1)
-            if (fails < Config.PING_FAILS_BEFORE_SWITCH) continue
-            fails = 0
-
-            Log.w(TAG, "server lost, failing over")
-            updateNotification(getString(R.string.status_connecting))
-
-            var ok = connectFrom(current + 1) || connectFrom(0)
-            while (!ok) {
-                delay(RETRY_DELAY_MS)
-                ok = connectFrom(0)
-            }
-        }
-    }
-
-    private suspend fun timed(timeoutMs: Long, block: () -> Long): Long {
-        val d = detached.async { block() }
-        return withTimeoutOrNull(timeoutMs) { d.await() } ?: -1L
-    }
-
-    private fun establishTun(): ParcelFileDescriptor? {
-        val b = Builder()
-            .setSession(getString(R.string.app_name))
-            .setMtu(Config.VPN_MTU)
-            .addAddress(Config.VPN_ADDRESS, Config.VPN_PREFIX)
-            .addRoute("0.0.0.0", 0)
-            .addDnsServer(Config.VPN_DNS)
-        if (Config.CAPTURE_IPV6) {
-            b.addAddress(Config.VPN_ADDRESS_V6, 126)
-            b.addRoute("::", 0)
-        }
-        try {
-            b.addDisallowedApplication(packageName)
-        } catch (e: PackageManager.NameNotFoundException) {
-            Log.e(TAG, "cannot exclude own package", e)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
-        b.setConfigureIntent(mainActivityIntent())
-        return try {
-            b.establish()
-        } catch (e: Exception) {
-            Log.e(TAG, "establish failed", e)
-            null
-        }
-    }
-
-    private fun closeTun() {
-        try {
-            tun?.close()
-        } catch (e: Exception) {
-            Log.w(TAG, "close tun", e)
-        }
-        tun = null
-    }
-
-    private fun stopVpn(errorRes: Int, detail: String = "") {
+    private fun stop(errorRes: Int, detail: String = "") {
         if (stopping) return
         stopping = true
         VpnState.set(Status.DISCONNECTING)
         val running = job
         CoroutineScope(Dispatchers.IO).launch {
-            if (withTimeoutOrNull(STOP_TIMEOUT_MS) { running?.cancelAndJoin() } == null && running?.isActive == true) {
-                Log.w(TAG, "session did not stop in time")
-            }
+            if (running != null) withTimeoutOrNull(STOP_TIMEOUT_MS) { running.cancelAndJoin() }
             job = null
-            CoreBridge.stop()
-            if (engineHeld) {
-                engineHeld = false
-                withTimeoutOrNull(STOP_TIMEOUT_MS) {
-                    runCatching { EngineCore.command("untun") }
-                    runCatching { EngineCore.command("off") }
+            withContext(NonCancellable) {
+                if (engineHeld) {
+                    engineHeld = false
+                    withTimeoutOrNull(STOP_TIMEOUT_MS) {
+                        EngineCore.stopVpn()
+                        runCatching { EngineCore.command("off") }
+                    }
+                    runCatching { EngineCore.release(HOLDER) }
                 }
-                runCatching { EngineCore.release(HOLDER) }
             }
             withContext(Dispatchers.Main) {
                 stopWatchingNetwork()
                 sessionStart = 0L
-                upTotal = 0L
-                downTotal = 0L
-                val restart = restartAfterStop
-                restartAfterStop = false
                 stopping = false
-                if (restart) {
-                    closeTun()
-                    mode = AppSettings.value.mode
-                    VpnState.start(mode)
-                    job = scope.launch { run() }
-                    return@withContext
-                }
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopForegroundCompat()
                 stopSelf()
                 closeTun()
                 VpnState.disconnected(errorRes, detail)
@@ -602,18 +449,35 @@ class FastVpnService : VpnService() {
         }
     }
 
+    private fun stopForegroundCompat() = stopForeground(STOP_FOREGROUND_REMOVE)
+
+    private fun goForeground(): Boolean = try {
+        val n = buildNotification(getString(R.string.status_connecting))
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIF_ID, n)
+        }
+        true
+    } catch (e: Exception) {
+        Log.e(TAG, "startForeground failed", e)
+        false
+    }
+
     private fun mainActivityIntent(): PendingIntent = PendingIntent.getActivity(
         this, 0,
         Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun buildNotification(text: String): Notification {
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    private fun buildNotification(text: String, title: String = getString(R.string.app_name)): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(NotificationManager::class.java)
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 nm.createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW)
+                    NotificationChannel(CHANNEL_ID, getString(R.string.notif_channel), NotificationManager.IMPORTANCE_LOW).apply {
+                        setShowBadge(false)
+                    },
                 )
             }
             Notification.Builder(this, CHANNEL_ID)
@@ -624,24 +488,31 @@ class FastVpnService : VpnService() {
         val stopIntent = PendingIntent.getService(
             this, 1,
             Intent(this, FastVpnService::class.java).setAction(ACTION_DISCONNECT),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val stopAction = Notification.Action.Builder(
-            null as Icon?, getString(R.string.btn_disconnect), stopIntent
+            Icon.createWithResource(this, R.drawable.ic_close), getString(R.string.btn_disconnect), stopIntent,
         ).build()
         return builder
             .setSmallIcon(R.drawable.ic_stat_vpn)
-            .setContentTitle(getString(R.string.app_name))
+            .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
             .setContentIntent(mainActivityIntent())
             .addAction(stopAction)
             .build()
     }
 
-    private fun updateNotification(text: String) {
+    // Skips updates that change nothing; the speed line changes each second.
+    private fun updateNotification(text: String, title: String = getString(R.string.app_name)) {
+        val key = "$title|$text"
+        if (key == lastNotif) return
+        lastNotif = key
         try {
-            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text, title))
         } catch (e: Exception) {
             Log.w(TAG, "notify failed", e)
         }

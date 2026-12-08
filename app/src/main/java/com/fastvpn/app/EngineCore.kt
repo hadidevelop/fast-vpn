@@ -1,6 +1,9 @@
 package com.fastvpn.app
 
 import android.content.Context
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import android.os.ParcelFileDescriptor
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -42,6 +45,44 @@ data class MozLocation(
     val recommended: Boolean,
     val ping: Long,
 )
+
+data class CoreStatus(
+    val mode: String,
+    val state: String,
+    val error: String,
+    val pingMs: Long,
+    val down: Long,
+    val up: Long,
+    val totalDown: Long,
+    val totalUp: Long,
+    val coreOn: Boolean,
+    val share: ShareState,
+    val warpPlus: Boolean,
+)
+
+data class ShareState(
+    val on: Boolean = false,
+    val port: Int = 0,
+    val listening: List<String> = emptyList(),
+    val login: Boolean = false,
+    val clients: Int = 0,
+    val blocked: Int = 0,
+)
+
+data class WarpEndpoint(val endpoint: String, val ping: Long)
+
+data class WarpInfo(
+    val registered: Boolean,
+    val connected: Boolean,
+    val endpoint: String,
+    val pingMs: Long,
+    val plus: Boolean,
+    val accountType: String,
+    val error: String,
+    val endpoints: List<WarpEndpoint>,
+)
+
+data class IranRoutes(val exclude: List<String>, val include: List<String>, val coverage: Double)
 
 data class SignInStep(
     val id: String,
@@ -130,7 +171,7 @@ object EngineCore {
             val dir = dataDir(app)
             val tz = TimeZone.getDefault()
             val pb = ProcessBuilder(
-                bin.absolutePath, "-data-dir", dir.absolutePath,
+                bin.absolutePath, "-data-dir", dir.absolutePath, "-key-stdin",
                 "-tz", tz.id, "-tz-offset", (tz.getOffset(System.currentTimeMillis()) / 1000).toString(),
             ).directory(dir)
             pb.environment()["HOME"] = dir.absolutePath
@@ -138,7 +179,10 @@ object EngineCore {
             val p = pb.start()
             process = p
             val out = BufferedReader(InputStreamReader(p.inputStream))
-            stdin = BufferedWriter(OutputStreamWriter(p.outputStream))
+            stdin = BufferedWriter(OutputStreamWriter(p.outputStream)).apply {
+                write("key " + (KeyVault.dataKeyHex(app) ?: "-") + "\n")
+                flush()
+            }
             stdout = out
             Thread({
                 try {
@@ -205,12 +249,6 @@ object EngineCore {
                 r.readLine()
             } ?: throw EngineException("Engine core stopped")
         }
-    }
-
-    suspend fun openTun(mtu: Int): List<String> {
-        val r = command("tun $mtu").split(' ')
-        if (r.firstOrNull() != "tun" || r.size < 5) throw EngineException(r.drop(1).joinToString(" ").ifBlank { "TUN listener failed" })
-        return r.drop(1).map { if (it == "-") "" else it }
     }
 
     data class CoreState(val running: Boolean, val on: Boolean, val pending: Boolean, val country: String)
@@ -339,5 +377,126 @@ object EngineCore {
 
     suspend fun activateAccount(id: String) {
         api("POST", "/api/accounts/$id/activate", JSONObject())
+    }
+
+    private fun tunSocket(context: Context) = File(dataDir(context.applicationContext), "tun.sock")
+
+    // Hands the TUN descriptor to the core with the mode; the core answers once
+    // the VPN runs (WARP: once it is connected).
+    suspend fun sendTun(context: Context, tun: ParcelFileDescriptor, mode: String, mtu: Int): String? =
+        withContext(Dispatchers.IO) {
+            val socket = LocalSocket()
+            try {
+                socket.connect(LocalSocketAddress(tunSocket(context).absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
+                socket.soTimeout = 100_000
+                socket.setFileDescriptorsForSend(arrayOf(tun.fileDescriptor))
+                val line = JSONObject().put("mode", mode).put("mtu", mtu).toString() + "\n"
+                socket.outputStream.write(line.toByteArray())
+                socket.outputStream.flush()
+                val reply = BufferedReader(InputStreamReader(socket.inputStream)).readLine()
+                    ?: return@withContext "the core closed the connection"
+                val j = JSONObject(reply)
+                if (j.optBoolean("ok")) null else j.optString("error").ifBlank { "unknown error" }
+            } catch (e: IOException) {
+                e.message ?: "TUN hand-over failed"
+            } finally {
+                runCatching { socket.close() }
+            }
+        }
+
+    suspend fun stopVpn() {
+        runCatching { api("POST", "/api/mobile/vpn/stop", JSONObject()) }
+    }
+
+    private fun parseShare(j: JSONObject?): ShareState {
+        if (j == null) return ShareState()
+        val l = j.optJSONArray("listening") ?: JSONArray()
+        return ShareState(
+            on = j.optBoolean("on"),
+            port = j.optInt("port"),
+            listening = (0 until l.length()).map { l.getString(it) },
+            login = j.optBoolean("login"),
+            clients = j.optInt("clients"),
+            blocked = j.optJSONArray("blocked")?.length() ?: 0,
+        )
+    }
+
+    suspend fun mobileStatus(): CoreStatus {
+        val j = JSONObject(api("GET", "/api/mobile/status", timeoutMs = 5_000))
+        return CoreStatus(
+            mode = j.optString("mode"),
+            state = j.optString("state"),
+            error = j.optString("error"),
+            pingMs = j.optLong("ping_ms", -1),
+            down = j.optLong("down"),
+            up = j.optLong("up"),
+            totalDown = j.optLong("total_down"),
+            totalUp = j.optLong("total_up"),
+            coreOn = j.optBoolean("core_on"),
+            share = parseShare(j.optJSONObject("share")),
+            warpPlus = j.optBoolean("warp_plus"),
+        )
+    }
+
+    private fun parseWarp(j: JSONObject): WarpInfo {
+        val arr = j.optJSONArray("endpoints") ?: JSONArray()
+        return WarpInfo(
+            registered = j.optBoolean("registered"),
+            connected = j.optBoolean("connected"),
+            endpoint = j.optString("endpoint"),
+            pingMs = j.optLong("ping_ms"),
+            plus = j.optBoolean("plus"),
+            accountType = j.optString("account_type"),
+            error = j.optString("error"),
+            endpoints = (0 until arr.length()).map {
+                val e = arr.getJSONObject(it)
+                WarpEndpoint(e.optString("endpoint"), e.optLong("ping_ms", -1))
+            },
+        )
+    }
+
+    suspend fun warp(): WarpInfo = parseWarp(JSONObject(api("GET", "/api/mobile/warp")))
+
+    suspend fun warpScan(): List<WarpEndpoint> {
+        val j = JSONObject(api("POST", "/api/mobile/warp/scan", JSONObject(), timeoutMs = 90_000))
+        return parseWarp(j).endpoints
+    }
+
+    suspend fun warpLicense(key: String): WarpInfo =
+        parseWarp(JSONObject(api("POST", "/api/mobile/warp/license", JSONObject().put("license", key), timeoutMs = 60_000)))
+
+    suspend fun warpEndpoint(endpoint: String) {
+        api("POST", "/api/mobile/warp/endpoint", JSONObject().put("endpoint", endpoint))
+    }
+
+    suspend fun setShare(on: Boolean, addresses: List<String>, port: Int, user: String, pass: String): ShareState {
+        val body = JSONObject().put("on", on)
+        if (on) {
+            body.put("addresses", JSONArray(addresses)).put("port", port)
+            if (user.isNotEmpty()) body.put("username", user).put("password", pass)
+        }
+        return parseShare(JSONObject(api("POST", "/api/mobile/share", body)))
+    }
+
+    suspend fun iranRoutes(): IranRoutes {
+        val j = JSONObject(api("GET", "/api/mobile/routes/iran"))
+        fun list(name: String): List<String> {
+            val a = j.optJSONArray(name) ?: return emptyList()
+            return (0 until a.length()).map { a.getString(it) }
+        }
+        return IranRoutes(list("exclude"), list("include"), j.optDouble("coverage"))
+    }
+
+    // Iranian sites directly in Firefox mode: the core's routing with region ir.
+    suspend fun setIranDirect(on: Boolean) {
+        val settings = JSONObject(api("GET", "/api/settings"))
+        val cfg = settings.optJSONObject("config") ?: settings
+        val routing = cfg.optJSONObject("routing") ?: JSONObject()
+        val region = routing.optString("region")
+        if (routing.optBoolean("enabled") == on && (!on || region == "ir")) return
+        routing.put("enabled", on)
+        if (on && region != "ir") routing.put("region", "ir")
+        cfg.put("routing", routing)
+        api("PUT", "/api/settings", JSONObject().put("config", cfg))
     }
 }
