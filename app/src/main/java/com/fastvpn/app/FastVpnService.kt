@@ -145,7 +145,10 @@ class FastVpnService : VpnService() {
                 Ended(R.string.err_generic, e.message.orEmpty())
             }
             val s = AppSettings.value
-            if (!ended.retry || !s.autoReconnect) {
+            // The kill switch implies trying again: tearing the TUN down on a
+            // failure would let traffic out around the VPN. A failure that
+            // retrying cannot fix (no account, no permission) still stops.
+            if (!ended.retry || !(s.autoReconnect || s.killSwitch)) {
                 stop(ended.errorRes, ended.detail)
                 return
             }
@@ -319,11 +322,20 @@ class FastVpnService : VpnService() {
             .setSession(getString(R.string.app_name))
             .setMtu(if (mode.tunnel) Config.MTU_WARP else Config.MTU_FIREFOX)
             .addAddress(Config.VPN_ADDRESS, Config.VPN_PREFIX)
-            // IPv6 into the tunnel too, so it cannot leak around it.
+            // IPv6 into the tunnel too, always, even when the way out has no
+            // IPv6: v6 traffic is then captured and dropped by the core
+            // instead of leaking around the VPN on the phone's own network.
             .addAddress(Config.VPN_ADDRESS_V6, Config.VPN_PREFIX_V6)
             .addRoute("::", 0)
-        // Stream modes answer DNS in the core with fake addresses, as Firefox mode does.
+        // DNS only through the tunnel: the servers below are routed into it
+        // (0.0.0.0/0, or their own /32 routes in addRoutes), and the core
+        // takes every query to port 53 anyway. Stream modes answer DNS in the
+        // core with fake addresses, as Firefox mode does.
         if (mode.tunnel) Config.WARP_DNS.forEach { b.addDnsServer(it) } else b.addDnsServer(Config.VPN_DNS)
+        // Non-blocking, as the core's netstack expects (it sets O_NONBLOCK on
+        // the descriptor itself too); this is the Builder's default, stated
+        // here so it is not changed by accident.
+        b.setBlocking(false)
         addRoutes(b, mode, routes)
         when (s.splitMode) {
             SplitMode.ONLY -> {
@@ -350,6 +362,8 @@ class FastVpnService : VpnService() {
                 }
             }
         }
+        // As before: the VPN does not make the network metered by itself;
+        // Android then takes the underlying network's metered state.
         if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
         b.setConfigureIntent(mainActivityIntent())
         return try {

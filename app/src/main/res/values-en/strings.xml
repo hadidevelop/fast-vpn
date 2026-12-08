@@ -121,7 +121,7 @@
     <string name="lang_system">Phone language</string>
     <string name="connection_section">Connection</string>
     <string name="kill_switch">Kill switch</string>
-    <string name="kill_switch_hint">While the tunnel is down, the internet stays blocked so nothing leaks</string>
+    <string name="kill_switch_hint">While the tunnel is down or reconnecting, the VPN stays up and blocks the internet so nothing leaks around it</string>
     <string name="auto_reconnect">Reconnect automatically</string>
     <string name="auto_reconnect_hint">Reconnects by itself when the connection drops</string>
     <string name="connect_on_boot">Connect when the phone starts</string>

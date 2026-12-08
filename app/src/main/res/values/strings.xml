@@ -126,7 +126,7 @@
     <string name="lang_en" translatable="false">English</string>
     <string name="connection_section">اتصال</string>
     <string name="kill_switch">کلید قطع اضطراری (Kill switch)</string>
-    <string name="kill_switch_hint">وقتی تونل قطع است، اینترنت مسدود می‌ماند تا چیزی بیرون از VPN نرود</string>
+    <string name="kill_switch_hint">وقتی تونل قطع است یا دوباره وصل می‌شود، VPN باز می‌ماند و اینترنت را مسدود می‌کند تا چیزی بیرون از VPN نرود</string>
     <string name="auto_reconnect">اتصال دوبارهٔ خودکار</string>
     <string name="auto_reconnect_hint">اگر اتصال قطع شد، خودش دوباره وصل می‌شود</string>
     <string name="connect_on_boot">اتصال هنگام روشن شدن گوشی</string>

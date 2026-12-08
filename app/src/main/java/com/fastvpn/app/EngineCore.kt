@@ -217,7 +217,10 @@ object EngineCore {
             stdout = out
             Thread({
                 try {
-                    p.errorStream.bufferedReader().forEachLine { Log.i("EngineLog", it) }
+                    // The core's log may name accounts or addresses; it goes to
+                    // logcat only in debug builds. It is always read, so the
+                    // pipe never fills and stalls the core.
+                    p.errorStream.bufferedReader().forEachLine { if (BuildConfig.DEBUG) Log.i("EngineLog", it) }
                 } catch (_: IOException) {
                 }
             }, "engine-log").apply { isDaemon = true }.start()
