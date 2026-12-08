@@ -340,4 +340,28 @@
     <string name="ssh_sni">SNI / میزبان</string>
     <string name="ssh_payload">پیلود</string>
     <string name="ssh_payload_hint">جایگزین‌ها: [host] [port] [host_port] [sni] [crlf] [cr] [lf] [ua] [ws_key]</string>
+
+    <!-- In-app updater -->
+    <string name="updates_section">به‌روزرسانی</string>
+    <string name="auto_update">به‌روزرسانی خودکار</string>
+    <string name="auto_update_hint">هر ۶ ساعت نسخهٔ تازه را از GitHub بررسی و دریافت می‌کند و پس از تأیید checksum و امضا نصب می‌کند</string>
+    <string name="check_updates">بررسی به‌روزرسانی</string>
+    <string name="update_checking">در حال بررسی…</string>
+    <string name="update_up_to_date">نسخهٔ شما به‌روز است (%1$s)</string>
+    <string name="update_available">نسخهٔ %1$s منتشر شده است</string>
+    <string name="update_downloading">در حال دریافت نسخهٔ %1$s… (%2$s از %3$s)</string>
+    <string name="update_verifying">در حال بررسی checksum و امضا…</string>
+    <string name="update_ready">نسخهٔ %1$s دریافت و تأیید شد</string>
+    <string name="update_installing">در حال نصب…</string>
+    <string name="update_needs_confirm">برای نصب، تأیید اندروید لازم است</string>
+    <string name="update_install">نصب نسخهٔ %1$s</string>
+    <string name="update_confirm">تأیید و نصب</string>
+    <string name="update_permission_title">اجازهٔ نصب لازم است</string>
+    <string name="update_permission_body">برای نصب به‌روزرسانی، یک بار در تنظیمات اندروید «نصب برنامه‌های ناشناس» را برای Fast VPN روشن کنید. فقط نسخه‌هایی نصب می‌شوند که با امضای رسمی برنامه امضا شده‌اند.</string>
+    <string name="update_permission_open">باز کردن تنظیمات</string>
+    <string name="update_err_network">دسترسی به GitHub ممکن نشد</string>
+    <string name="update_err_bad_release">این نسخه برای این گوشی قابل نصب نیست</string>
+    <string name="update_err_checksum">فایل دریافتی با checksum منتشرشده یکی نیست؛ نصب نشد</string>
+    <string name="update_err_signature">فایل با امضای رسمی برنامه امضا نشده است؛ نصب نشد</string>
+    <string name="update_err_install">نصب انجام نشد</string>
 </resources>

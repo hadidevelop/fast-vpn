@@ -75,6 +75,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         AppSettings.init(this)
+        // At most every six hours, and only with auto-update on.
+        Updater.onAppStart(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL

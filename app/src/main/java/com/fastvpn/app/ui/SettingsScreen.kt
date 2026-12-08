@@ -237,6 +237,8 @@ fun SettingsScreen(
             NavRow(Ic.add, stringResource(R.string.add_account), onClick = onAddAccount)
         }
 
+        UpdateSection()
+
         SectionTitle(stringResource(R.string.about))
         Card {
             NavRow(Ic.info, stringResource(R.string.about), onClick = onAbout)

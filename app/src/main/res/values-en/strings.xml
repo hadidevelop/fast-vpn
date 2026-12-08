@@ -327,4 +327,28 @@
     <string name="ssh_sni">SNI / host</string>
     <string name="ssh_payload">Payload</string>
     <string name="ssh_payload_hint">Placeholders: [host] [port] [host_port] [sni] [crlf] [cr] [lf] [ua] [ws_key]</string>
+
+    <!-- In-app updater -->
+    <string name="updates_section">Updates</string>
+    <string name="auto_update">Auto-update</string>
+    <string name="auto_update_hint">Checks GitHub every 6 hours, downloads new versions and installs them after checking the checksum and signature</string>
+    <string name="check_updates">Check for updates</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_up_to_date">You have the latest version (%1$s)</string>
+    <string name="update_available">Version %1$s is out</string>
+    <string name="update_downloading">Downloading version %1$s… (%2$s of %3$s)</string>
+    <string name="update_verifying">Checking checksum and signature…</string>
+    <string name="update_ready">Version %1$s is downloaded and verified</string>
+    <string name="update_installing">Installing…</string>
+    <string name="update_needs_confirm">Android needs your confirmation to install</string>
+    <string name="update_install">Install version %1$s</string>
+    <string name="update_confirm">Confirm and install</string>
+    <string name="update_permission_title">Permission needed to install</string>
+    <string name="update_permission_body">To install updates, allow “Install unknown apps” for Fast VPN once in Android\'s settings. Only versions signed with the app\'s official key are installed.</string>
+    <string name="update_permission_open">Open settings</string>
+    <string name="update_err_network">Could not reach GitHub</string>
+    <string name="update_err_bad_release">This release cannot be installed on this phone</string>
+    <string name="update_err_checksum">The download does not match the published checksum; not installed</string>
+    <string name="update_err_signature">The file is not signed with the app\'s official key; not installed</string>
+    <string name="update_err_install">Installation failed</string>
 </resources>
