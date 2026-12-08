@@ -9,7 +9,7 @@ read -r -s -p "New keystore password (at least 8 characters): " pw; echo
 [ ${#pw} -ge 8 ] || { echo "too short" >&2; exit 1; }
 keytool -genkeypair -v -storetype PKCS12 -keystore "$out" -alias "$alias" \
   -keyalg RSA -keysize 4096 -validity 10950 -storepass "$pw" -keypass "$pw" \
-  -dname "CN=Fast VPN, O=hadidevelop"
+  -dname "CN=Fast VPN, O=Fast VPN"
 echo
 echo "Certificate SHA-256 (public, fine to share):"
 keytool -list -v -keystore "$out" -storepass "$pw" -alias "$alias" | grep -E "SHA256:"

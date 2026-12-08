@@ -28,7 +28,7 @@ jobs:
           mkdir out
           keytool -genkeypair -storetype PKCS12 -keystore out/fastvpn-release.jks -alias fastvpn \
             -keyalg RSA -keysize 4096 -validity 10950 -storepass "$PW" -keypass "$PW" \
-            -dname "CN=Fast VPN, O=hadidevelop"
+            -dname "CN=Fast VPN, O=Fast VPN"
           base64 -w0 out/fastvpn-release.jks > out/fastvpn-release.jks.base64.txt
           echo "Certificate fingerprint (public):"
           keytool -list -v -keystore out/fastvpn-release.jks -storepass "$PW" -alias fastvpn | grep -E "SHA256:"
