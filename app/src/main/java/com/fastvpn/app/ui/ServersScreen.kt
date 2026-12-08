@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -110,6 +111,7 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val loaded by vm.accountsLoaded.collectAsStateWithLifecycle()
     val pinging by vm.pinging.collectAsStateWithLifecycle()
+    val testing by vm.testing.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
 
     if (loaded && accounts.isEmpty()) {
@@ -121,8 +123,18 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
         return
     }
 
-    // Measured ones first, fastest on top.
-    val sorted = locations.sortedWith(compareBy<MozLocation>({ if (it.ping > 0) 0 else 1 }, { if (it.ping > 0) it.ping else 0L }))
+    // Measured ones first, fastest on top. While a ping runs the order is
+    // held as it was when it began, so rows do not jump as results come in;
+    // the list sorts once the ping is done.
+    val bySpeed = compareBy<MozLocation>({ if (it.ping > 0) 0 else 1 }, { if (it.ping > 0) it.ping else 0L })
+    val frozen = remember(pinging) {
+        if (pinging) locations.sortedWith(bySpeed).mapIndexed { i, l -> l.code.uppercase() to i }.toMap() else null
+    }
+    val sorted = if (frozen != null) {
+        locations.sortedBy { frozen[it.code.uppercase()] ?: Int.MAX_VALUE }
+    } else {
+        locations.sortedWith(bySpeed)
+    }
     val shown = if (query.isBlank()) sorted else sorted.filter {
         val q = query.trim()
         it.name.contains(q, true) || it.city.contains(q, true) || it.code.equals(q, true) ||
@@ -156,6 +168,8 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
                 title = Countries.label(context, loc.code, loc.city, loc.name),
                 ping = loc.ping,
                 selected = selected.equals(loc.code, ignoreCase = true),
+                testing = pinging && loc.code.uppercase() in testing,
+                modifier = Modifier.animateItem(),
             ) { vm.pickLocation(loc.code, loc.name) }
         }
     }
@@ -216,6 +230,8 @@ private fun ServerRow(
     selected: Boolean,
     subtitle: String? = null,
     ltr: Boolean = false,
+    testing: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val bg by animateColorAsState(
@@ -224,7 +240,7 @@ private fun ServerRow(
     )
     val scale by animateFloatAsState(if (selected) 1f else 0.985f, springSoft, label = "rowScale")
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
@@ -245,7 +261,15 @@ private fun ServerRow(
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
             }
         }
-        PingText(ping)
+        if (testing) {
+            // Still being measured.
+            CircularProgressIndicator(
+                Modifier.size(16.dp), strokeWidth = 2.dp,
+                color = LocalExtra.current.muted,
+            )
+        } else {
+            PingText(ping)
+        }
         if (selected) {
             Spacer(Modifier.width(8.dp))
             Sym(Ic.checkCircle, tint = MaterialTheme.colorScheme.primary, size = 22.dp)

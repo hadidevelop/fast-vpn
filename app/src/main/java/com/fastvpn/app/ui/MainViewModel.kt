@@ -12,10 +12,12 @@ import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.CoreStatus
 import com.fastvpn.app.EngineCore
 import com.fastvpn.app.EngineErrors
+import com.fastvpn.app.EngineException
 import com.fastvpn.app.MasqueTransport
 import com.fastvpn.app.MozAccount
 import com.fastvpn.app.MozLocation
 import com.fastvpn.app.NetUtil
+import com.fastvpn.app.PingEvent
 import com.fastvpn.app.R
 import com.fastvpn.app.ShareState
 import com.fastvpn.app.SignInStep
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,6 +67,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val coreError: StateFlow<String> = _coreError
     private val _pinging = MutableStateFlow(false)
     val pinging: StateFlow<Boolean> = _pinging
+    // Codes of the locations still being measured by the running ping.
+    private val _testing = MutableStateFlow<Set<String>>(emptySet())
+    val testing: StateFlow<Set<String>> = _testing
     private val _warp = MutableStateFlow<WarpInfo?>(null)
     val warp: StateFlow<WarpInfo?> = _warp
     private val _warpEndpoints = MutableStateFlow<List<WarpEndpoint>>(emptyList())
@@ -211,22 +217,54 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     // Measures every location's real delay; with pick, takes the fastest.
+    // Results come in one by one (the core's streamed answer), so the list
+    // updates as each server answers.
     fun pingLocations(pick: Boolean = false) {
         if (_pinging.value) return
         viewModelScope.launch {
             _pinging.value = true
             try {
-                EngineCore.pingLocations()
-                val list = EngineCore.locations()
-                _locations.value = list
+                try {
+                    EngineCore.pingLocationsStream { ev ->
+                        when (ev) {
+                            is PingEvent.Start -> _testing.value = ev.codes.map { it.uppercase() }.toSet()
+                            is PingEvent.Location -> {
+                                mergeLocation(ev.location)
+                                _testing.update { it - ev.location.code.uppercase() }
+                            }
+                            is PingEvent.Result -> _testing.value = emptySet()
+                        }
+                    }
+                } catch (e: EngineException) {
+                    // An HTTP error before the test began: try the plain call
+                    // (it reports the same refusal, as before, if there is one).
+                    if (e.httpCode <= 0) throw e
+                    _testing.value = emptySet()
+                    EngineCore.pingLocations()
+                }
+                // The full list (names, the recommended one) with the new figures.
+                runCatching { EngineCore.locations() }.onSuccess { if (it.isNotEmpty()) _locations.value = it }
                 if (pick) {
-                    val best = list.filter { it.ping > 0 }.minByOrNull { it.ping }
+                    val best = _locations.value.filter { it.ping > 0 }.minByOrNull { it.ping }
                     if (best != null) pickLocation(best.code, best.name) else say(R.string.ping_failed)
                 }
             } catch (e: Exception) {
                 sayError(e)
             } finally {
+                _testing.value = emptySet()
                 _pinging.value = false
+            }
+        }
+    }
+
+    // Puts one measured location in the list in place, keeping its names.
+    private fun mergeLocation(l: MozLocation) {
+        _locations.update { list ->
+            val i = list.indexOfFirst { it.code.equals(l.code, ignoreCase = true) }
+            if (i < 0) {
+                list + l
+            } else {
+                list.toMutableList().also { it[i] = it[i].copy(ping = l.ping) }
             }
         }
     }

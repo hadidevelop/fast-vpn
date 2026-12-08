@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -45,6 +46,13 @@ data class MozLocation(
     val recommended: Boolean,
     val ping: Long,
 )
+
+// Events of the streamed location ping.
+sealed interface PingEvent {
+    data class Start(val codes: List<String>) : PingEvent
+    data class Location(val location: MozLocation) : PingEvent
+    data class Result(val locations: List<MozLocation>) : PingEvent
+}
 
 // MASQUE settings sent with the TUN descriptor.
 data class MasqueOptions(val sni: String, val transport: String)
@@ -331,22 +339,23 @@ object EngineCore {
         }
     }
 
+    // One location: GET /locations names a failure "ping_error", the ping
+    // answers (proxy.LocationPing) name it "error".
+    private fun parseLocation(l: JSONObject) = MozLocation(
+        code = l.optString("code"),
+        name = l.optString("name"),
+        city = l.optString("city"),
+        recommended = l.optBoolean("recommended"),
+        ping = when {
+            l.optLong("ping_ms") > 0 -> l.optLong("ping_ms")
+            l.optString("ping_error").isNotEmpty() || l.optString("error").isNotEmpty() -> -1
+            else -> 0
+        },
+    )
+
     private fun parseLocations(arr: JSONArray?): List<MozLocation> {
         if (arr == null) return emptyList()
-        return (0 until arr.length()).map { i ->
-            val l = arr.getJSONObject(i)
-            MozLocation(
-                code = l.optString("code"),
-                name = l.optString("name"),
-                city = l.optString("city"),
-                recommended = l.optBoolean("recommended"),
-                ping = when {
-                    l.optLong("ping_ms") > 0 -> l.optLong("ping_ms")
-                    l.optString("ping_error").isNotEmpty() -> -1
-                    else -> 0
-                },
-            )
-        }
+        return (0 until arr.length()).map { i -> parseLocation(arr.getJSONObject(i)) }
     }
 
     suspend fun locations(): List<MozLocation> =
@@ -354,6 +363,64 @@ object EngineCore {
 
     suspend fun pingLocations(): List<MozLocation> =
         parseLocations(JSONObject(api("POST", "/api/locations/ping", JSONObject(), timeoutMs = 150_000)).optJSONArray("locations"))
+
+    // The streamed ping: the core answers in NDJSON as each location's result
+    // comes ({type: start, codes}, {type: location, location} per location,
+    // last {type: result, result}). onEvent runs on the IO thread for every
+    // line; the final list is returned. An HTTP error (the core refused the
+    // test before it began) throws EngineException with its httpCode set.
+    suspend fun pingLocationsStream(fresh: Boolean = false, onEvent: (PingEvent) -> Unit): List<MozLocation> =
+        withContext(Dispatchers.IO) {
+            if (base.isEmpty()) throw EngineException("Engine core is not running")
+            val c = URL("$base/api/locations/ping").openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            try {
+                c.requestMethod = "POST"
+                c.connectTimeout = 5_000
+                // Per read: each location answers within the core's own bound,
+                // so a silence this long means the core is stuck.
+                c.readTimeout = 90_000
+                c.setRequestProperty("X-Local-Token", token)
+                c.setRequestProperty("Accept", "application/x-ndjson, application/json")
+                c.setRequestProperty("Content-Type", "application/json")
+                c.doOutput = true
+                val body = JSONObject().put("stream", true)
+                if (fresh) body.put("fresh", true)
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                val code = c.responseCode
+                if (code >= 400) {
+                    val text = c.errorStream?.use { it.readBytes().decodeToString() }.orEmpty()
+                    val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
+                    throw EngineException(msg.ifBlank { "HTTP $code" }, code)
+                }
+                var result: List<MozLocation>? = null
+                BufferedReader(InputStreamReader(c.inputStream, Charsets.UTF_8)).use { r ->
+                    while (true) {
+                        ensureActive()
+                        val line = r.readLine() ?: break
+                        if (line.isBlank()) continue
+                        val j = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                        when (j.optString("type")) {
+                            "start" -> {
+                                val a = j.optJSONArray("codes") ?: JSONArray()
+                                onEvent(PingEvent.Start((0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }))
+                            }
+                            "location" -> j.optJSONObject("location")?.let { onEvent(PingEvent.Location(parseLocation(it))) }
+                            "result" -> {
+                                val list = parseLocations(j.optJSONObject("result")?.optJSONArray("locations"))
+                                result = list
+                                onEvent(PingEvent.Result(list))
+                            }
+                            "error" -> throw EngineException(j.optString("error").ifBlank { "ping failed" })
+                        }
+                    }
+                }
+                // A core that answered without streaming (a plain JSON body)
+                // would end here with no result line.
+                result ?: throw EngineException("ping ended without a result")
+            } finally {
+                c.disconnect()
+            }
+        }
 
     suspend fun setLocation(code: String) {
         api("POST", "/api/location", JSONObject().put("country", code))
