@@ -334,7 +334,7 @@
     <!-- In-app updater -->
     <string name="updates_section">Updates</string>
     <string name="auto_update">Auto-update</string>
-    <string name="auto_update_hint">Checks GitHub every 6 hours, downloads new versions and installs them after checking the checksum and signature</string>
+    <string name="auto_update_hint">Every 6 hours, in the background, fetches a new version from GitHub (through the VPN when connected) and, after checking the checksum and signature, installs it when you leave the app with the VPN off</string>
     <string name="check_updates">Check for updates</string>
     <string name="update_checking">Checking…</string>
     <string name="update_up_to_date">You have the latest version (%1$s)</string>
@@ -353,6 +353,21 @@
     <string name="update_err_bad_release">This release cannot be installed on this phone</string>
     <string name="update_err_checksum">The download does not match the published checksum; not installed</string>
     <string name="update_err_signature">The file is not signed with the app\'s official key; not installed</string>
+    <string name="update_ready_hint">Installs when you leave the app with the VPN off; or install now (the VPN drops for a moment and reconnects).</string>
+    <string name="update_retry">Retry</string>
+    <string name="update_err_download">The download stopped partway; Retry continues from there</string>
+    <string name="update_err_space">Not enough free space on the phone to download and install</string>
+    <string name="update_err_blocked">Android or a device policy blocked the installation</string>
+    <string name="update_err_aborted">Installation cancelled</string>
+    <string name="update_err_invalid">The downloaded file was damaged; it will be downloaded again</string>
+    <string name="update_err_conflict">Conflicts with the installed app (another copy, or a higher version number)</string>
+    <string name="update_err_storage">Not enough storage to install; free some space and retry</string>
+    <string name="update_err_incompatible">The installed copy is signed with another key (a test or CI build). Install the official APK from the GitHub page by hand once; automatic updates work from then on</string>
+    <string name="update_err_timeout">Installation took too long; retry</string>
+    <string name="update_channel">App updates</string>
+    <string name="update_notif_ready">Version %1$s is ready</string>
+    <string name="update_notif_ready_vpn">Tap to install. The VPN drops for a moment and reconnects after the update.</string>
+    <string name="update_notif_ready_text">Tap to install.</string>
     <string name="update_err_install">Installation failed</string>
     <string name="exit_ip">IP address</string>
     <string name="exit_ip_copied">IP address copied</string>

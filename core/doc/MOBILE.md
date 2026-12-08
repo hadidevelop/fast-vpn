@@ -42,7 +42,26 @@ The app excludes itself from the VPN, so the core's own sockets go directly.
 | `GET/POST share` `{"on","addresses","port","username","password"}` | sharing: HTTP and SOCKS5 on one port, only on the addresses given (the app passes its Wi-Fi and hotspot addresses), a client blocked after 5 failed logins; each connection goes the way the VPN's mode carries the phone's own (tunnel, stream path, or Firefox proxy), waiting while the VPN connects or reconnects; an address that cannot be listened on is skipped |
 | `POST xray/ping` `{"configs","stream"}` | the real delay of every config (up to 400): a small page (`cp.cloudflare.com/generate_204`) fetched through each, at most 6 at once and 5 s each, through Xrays of at most 24 configs (the next started while one is measured; one Xray refuses its configs, they are split in halves until the wrong one fails alone). With `stream` NDJSON: `{type: "start", indexes}`, `{type: "config", result: {index, name, ping_ms, error}}` per config as it finishes (an unreadable one at once, failed), last `{type: "result", results}` fastest first. Closing the connection stops it. The core's own sockets go around the VPN, so this works connected or not |
 | `GET exit` | where the VPN's traffic leaves from, `{"ip","country","source","ms"}` (`country` an upper-case ISO code, empty when unknown or Tor's `T1`): Cloudflare's trace at `https://1.1.1.1/cdn-cgi/trace`, then `www.cloudflare.com`'s, then `api.ip.sb/geoip`, asked through the VPN the way sharing carries a connection (every mode), within 25 s; waits while the VPN connects; 409 when it is off. Home asks once per connect, reconnect, network or location change; it is never polled |
+| `GET fetch?url=` | a file of the app's own release, fetched through the VPN for the in-app updater (the app is left out of its VPN): HTTPS to `api.github.com`, `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and `github-releases.githubusercontent.com` only, redirects included (400 otherwise); `Range` passed on, and the status, `Content-Length` and `Content-Range` passed back, so the app resumes; 409 when the VPN is off. The app checks the SHA-256 and the signature itself |
 | `GET routes/iran` | `exclude` (Android 13+, `excludeRoute`), `include` and `coverage` (older Android: routes without Iran's /17 and larger blocks) |
+
+## App updates
+
+`Updater.kt` checks GitHub's latest release (every 6 hours, by a periodic
+job on any network, and at start), downloads the APK for the phone's ABI
+(the universal one otherwise) into the app's own storage, resuming with
+HTTP Range after any break (backoff 2-30 s; six attempts in a row without
+a new byte stop it until the next run), through the VPN by `fetch` while
+it is connected and directly by turns, and checks the free space, the
+length, the SHA-256 from `FastVPN-<v>-SHA256SUMS.txt` (hashed while it is
+written) and the signer (the installed app's and the pinned release
+certificate). A ready update installs by PackageInstaller when the app
+leaves the screen with the VPN off (silently on Android 12+ once the app
+installed itself); with the VPN on a notification offers it, or it waits
+for the VPN to go off. After an update that stopped the VPN,
+`MY_PACKAGE_REPLACED` connects again unless always-on already did. A copy
+signed with another key (a debug or CI build) cannot take a release
+(Android: INCOMPATIBLE); Settings says to install the release APK once.
 
 ## Security
 

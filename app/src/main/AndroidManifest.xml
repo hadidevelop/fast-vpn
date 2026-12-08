@@ -83,6 +83,22 @@
             android:name=".UpdateReceiver"
             android:exported="false" />
 
+        <!-- After an in-app update: connect again when the update stopped
+             the VPN. Only the system sends this, so it is not exported. -->
+        <receiver
+            android:name=".PackageReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The updater's periodic check and download (any network). -->
+        <service
+            android:name=".UpdateJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

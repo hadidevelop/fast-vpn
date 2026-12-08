@@ -347,7 +347,7 @@
     <!-- In-app updater -->
     <string name="updates_section">به‌روزرسانی</string>
     <string name="auto_update">به‌روزرسانی خودکار</string>
-    <string name="auto_update_hint">هر ۶ ساعت نسخهٔ تازه را از GitHub بررسی و دریافت می‌کند و پس از تأیید checksum و امضا نصب می‌کند</string>
+    <string name="auto_update_hint">هر ۶ ساعت در پس‌زمینه نسخهٔ تازه را از GitHub می‌گیرد (اگر وصل باشید از راه VPN) و پس از بررسی checksum و امضا، وقتی از برنامه خارج شوید و VPN خاموش باشد نصب می‌کند</string>
     <string name="check_updates">بررسی به‌روزرسانی</string>
     <string name="update_checking">در حال بررسی…</string>
     <string name="update_up_to_date">نسخهٔ شما به‌روز است (%1$s)</string>
@@ -366,6 +366,21 @@
     <string name="update_err_bad_release">این نسخه برای این گوشی قابل نصب نیست</string>
     <string name="update_err_checksum">فایل دریافتی با checksum منتشرشده یکی نیست؛ نصب نشد</string>
     <string name="update_err_signature">فایل با امضای رسمی برنامه امضا نشده است؛ نصب نشد</string>
+    <string name="update_ready_hint">وقتی از برنامه بیرون بروید و VPN خاموش باشد نصب می‌شود؛ یا همین حالا نصب کنید (VPN لحظه‌ای قطع و دوباره وصل می‌شود).</string>
+    <string name="update_retry">تلاش دوباره</string>
+    <string name="update_err_download">دریافت نیمه‌کاره ماند؛ «تلاش دوباره» از همان‌جا ادامه می‌دهد</string>
+    <string name="update_err_space">فضای خالی گوشی برای دریافت و نصب کافی نیست</string>
+    <string name="update_err_blocked">اندروید یا سیاست دستگاه جلوی نصب را گرفت</string>
+    <string name="update_err_aborted">نصب لغو شد</string>
+    <string name="update_err_invalid">فایل دریافتی سالم نبود؛ دوباره دریافت می‌شود</string>
+    <string name="update_err_conflict">با نسخهٔ نصب‌شده تداخل دارد (نسخهٔ دیگری از برنامه یا شمارهٔ نسخهٔ بالاتر)</string>
+    <string name="update_err_storage">حافظهٔ گوشی برای نصب کافی نیست؛ کمی جا باز کنید و دوباره تلاش کنید</string>
+    <string name="update_err_incompatible">این نسخهٔ نصب‌شده با کلید دیگری امضا شده (نسخهٔ آزمایشی یا CI). یک بار APK رسمی را از صفحهٔ GitHub دستی نصب کنید؛ از آن به بعد به‌روزرسانی خودکار کار می‌کند</string>
+    <string name="update_err_timeout">نصب بیش از حد طول کشید؛ دوباره تلاش کنید</string>
+    <string name="update_channel">به‌روزرسانی برنامه</string>
+    <string name="update_notif_ready">نسخهٔ %1$s آماده است</string>
+    <string name="update_notif_ready_vpn">برای نصب بزنید. VPN لحظه‌ای قطع و پس از نصب دوباره وصل می‌شود.</string>
+    <string name="update_notif_ready_text">برای نصب بزنید.</string>
     <string name="update_err_install">نصب انجام نشد</string>
     <string name="exit_ip">آی‌پی</string>
     <string name="exit_ip_copied">آی‌پی کپی شد</string>

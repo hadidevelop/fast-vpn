@@ -87,6 +87,11 @@ android {
         }
     }
 
+    testOptions {
+        // UpdateLogicTest needs no Android; stubs answer defaults.
+        unitTests.isReturnDefaultValues = true
+    }
+
     lint {
         checkReleaseBuilds = false
         abortOnError = true
@@ -109,6 +114,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+    // ProcessLifecycleOwner: a ready update installs when the app leaves the screen.
+    implementation("androidx.lifecycle:lifecycle-process:2.11.0")
     implementation("androidx.webkit:webkit:1.17.1")
     implementation("com.google.zxing:core:3.5.3")
 
@@ -117,4 +124,6 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")
+
+    testImplementation("junit:junit:4.13.2")
 }

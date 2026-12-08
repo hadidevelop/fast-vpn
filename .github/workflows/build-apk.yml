@@ -111,7 +111,7 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/release.jks"
           export FASTVPN_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
           trap 'rm -f "$RUNNER_TEMP/release.jks"' EXIT
-          gradle --no-daemon --stacktrace lint assembleRelease
+          gradle --no-daemon --stacktrace lint testDebugUnitTest assembleRelease
 
       - name: Upload lint report
         if: always()

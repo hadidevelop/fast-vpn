@@ -1,5 +1,10 @@
 package com.fastvpn.app.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,6 +47,9 @@ fun UpdateSection() {
     val st by Updater.state.collectAsStateWithLifecycle()
     val auto by Updater.autoUpdate.collectAsStateWithLifecycle()
     var canInstall by remember { mutableStateOf(Updater.canInstall(context)) }
+    // "Update ready" needs notifications on Android 13+; asked once when
+    // auto-update is turned on, and nothing breaks without them.
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         canInstall = Updater.canInstall(context)
         // Back from Android's settings with the permission given: go on.
@@ -70,6 +78,11 @@ fun UpdateSection() {
     Card {
         SwitchRow(Ic.sync, stringResource(R.string.auto_update), stringResource(R.string.auto_update_hint), auto) {
             Updater.setAutoUpdate(context, it)
+            if (it && Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                runCatching { notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
         }
         Row2(Ic.refresh, stringResource(R.string.check_updates), status, onClick = { if (!busy) Updater.check(context) }) {
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -84,6 +97,13 @@ fun UpdateSection() {
             is UpdateState.Available, is UpdateState.Ready -> {
                 val version = (s as? UpdateState.Available)?.release?.version ?: (s as UpdateState.Ready).release.version
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    if (s is UpdateState.Ready && auto) {
+                        Text(
+                            stringResource(R.string.update_ready_hint),
+                            style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
                     Button(onClick = { Updater.install(context) }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.update_install, version))
                     }
@@ -92,6 +112,13 @@ fun UpdateSection() {
             is UpdateState.NeedsConfirm -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Button(onClick = { Updater.confirm(context) }, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.update_confirm))
+                }
+            }
+            is UpdateState.Failed -> if (s.retry) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    OutlinedButton(onClick = { Updater.retry(context) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.update_retry))
+                    }
                 }
             }
             else -> {}

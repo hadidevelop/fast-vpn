@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
@@ -73,14 +74,23 @@ private enum class Screen(val depth: Int) {
 }
 
 class MainActivity : ComponentActivity() {
+    // "Update ready: tap to install" while the app was open.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Updater.ACTION_INSTALL_UPDATE) Updater.onInstallTapped(this)
+    }
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(Lang.wrap(base))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         AppSettings.init(this)
-        // At most every six hours, and only with auto-update on.
+        // At most every six hours, and only with auto-update on; a ready
+        // update installs when the app leaves the screen.
         Updater.onAppStart(this)
+        Updater.watch(this)
+        if (intent?.action == Updater.ACTION_INSTALL_UPDATE && savedInstanceState == null) Updater.onInstallTapped(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL

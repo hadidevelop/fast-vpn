@@ -626,6 +626,24 @@ object EngineCore {
         return xrayResults(j.optJSONArray("results"))
     }
 
+    // A GitHub release file fetched by the core through the VPN (GET
+    // /api/mobile/fetch): the app itself is left out of its VPN. Null when
+    // the core does not run. The caller reads and disconnects it; a 409
+    // means the VPN is off.
+    fun openFetch(url: String, range: Long, accept: String, userAgent: String): HttpURLConnection? {
+        if (base.isEmpty() || !isRunning) return null
+        val q = java.net.URLEncoder.encode(url, "UTF-8")
+        val c = URL("$base/api/mobile/fetch?url=$q").openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        c.connectTimeout = 5_000
+        c.readTimeout = 45_000
+        c.instanceFollowRedirects = false
+        c.setRequestProperty("X-Local-Token", token)
+        c.setRequestProperty("Accept", accept)
+        c.setRequestProperty("User-Agent", userAgent)
+        if (range > 0) c.setRequestProperty("Range", "bytes=$range-")
+        return c
+    }
+
     // Asked by the core through the VPN, in every mode (GET /api/mobile/exit).
     suspend fun exit(): ExitInfo {
         val j = JSONObject(api("GET", "/api/mobile/exit", timeoutMs = 35_000))
