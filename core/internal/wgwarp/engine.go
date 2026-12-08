@@ -286,3 +286,51 @@ func (e *Engine) Status() Status {
 	}
 	return s
 }
+
+// ConnectOver opens the tunnel inside another one (WARP inside MASQUE):
+// its handshakes travel through dial's flows, so the outer network never
+// sees WireGuard. Endpoints are not scanned there; the fixed one, the one
+// that worked last and a few others are tried in turn.
+func (e *Engine) ConnectOver(ctx context.Context, dial DialUDPFunc) error {
+	id, err := e.identity(ctx)
+	if err != nil {
+		e.setErr(err)
+		return err
+	}
+	e.mu.Lock()
+	fixed := e.fixed
+	e.mu.Unlock()
+	var lastErr error
+	for _, ep := range Candidates(4, fixed, id.Endpoint) {
+		if ctx.Err() != nil {
+			break
+		}
+		t, err := OpenOver(id, ep, e.Small, dial)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		wait, cancel := context.WithTimeout(ctx, upTimeout)
+		err = t.WaitUp(wait)
+		cancel()
+		if err != nil {
+			t.Close()
+			lastErr = fmt.Errorf("%s: %w", ep, err)
+			continue
+		}
+		e.mu.Lock()
+		old := e.tun
+		e.tun, e.lastErr = t, ""
+		e.mu.Unlock()
+		if old != nil {
+			old.Close()
+		}
+		logx.Info("WARP: connected inside MASQUE endpoint=%s", ep)
+		return nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("WARP: no endpoint answered inside MASQUE")
+	}
+	e.setErr(lastErr)
+	return lastErr
+}

@@ -34,8 +34,23 @@ type Tunnel struct {
 	endpoint netip.AddrPort
 }
 
+// OverMTU is the tunnel's MTU inside another tunnel of 1280 bytes:
+// WireGuard and the UDP and IP headers take the rest.
+const OverMTU = 1200
+
 // Open starts the tunnel to endpoint with the identity's keys.
 func Open(id *Identity, endpoint netip.AddrPort, small bool) (*Tunnel, error) {
+	return open(id, endpoint, small, conn.NewDefaultBind(), MTU)
+}
+
+// OpenOver starts the tunnel with its packets carried by dial's flows
+// (WARP inside MASQUE). IPv6 needs more room than is left, so the tunnel
+// is IPv4 only.
+func OpenOver(id *Identity, endpoint netip.AddrPort, small bool, dial DialUDPFunc) (*Tunnel, error) {
+	return open(id, endpoint, small, &overBind{dial: dial}, OverMTU)
+}
+
+func open(id *Identity, endpoint netip.AddrPort, small bool, base conn.Bind, mtu int) (*Tunnel, error) {
 	private, peer, err := id.keys()
 	if err != nil {
 		return nil, err
@@ -44,11 +59,11 @@ func Open(id *Identity, endpoint netip.AddrPort, small bool) (*Tunnel, error) {
 	if len(addrs) == 0 {
 		return nil, errors.New("WARP: the identity has no address")
 	}
-	t, err := newNetTun(addrs, MTU, small)
+	t, err := newNetTun(addrs, mtu, small)
 	if err != nil {
 		return nil, err
 	}
-	bind := &reservedBind{Bind: conn.NewDefaultBind(), reserved: id.Reserved()}
+	bind := &reservedBind{Bind: base, reserved: id.Reserved()}
 	logger := &device.Logger{
 		Verbosef: func(string, ...any) {},
 		Errorf: func(format string, args ...any) {

@@ -73,6 +73,9 @@ func newNetTun(addrs []netip.Addr, mtu int, small bool) (*netTun, error) {
 	for _, a := range addrs {
 		proto := ipv4.ProtocolNumber
 		if a.Is6() {
+			if mtu < 1280 {
+				continue
+			}
 			proto = ipv6.ProtocolNumber
 			t.hasV6 = true
 		} else {
