@@ -1,0 +1,288 @@
+package com.fastvpn.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlin.math.cos
+import kotlin.math.sin
+
+// iOS-style "liquid glass": a soft translucent fill, a bright hairline rim
+// that fades downward, and a specular sheen along the top edge.
+fun Modifier.glass(shape: Shape, dark: Boolean, strong: Boolean = false): Modifier {
+    val fillTop = if (dark) Color.White.copy(alpha = if (strong) 0.20f else 0.13f) else Color.White.copy(alpha = if (strong) 0.86f else 0.62f)
+    val fillBottom = if (dark) Color.White.copy(alpha = if (strong) 0.10f else 0.05f) else Color.White.copy(alpha = if (strong) 0.70f else 0.40f)
+    val rimTop = if (dark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.95f)
+    val rimBottom = if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.06f)
+    return this
+        .clip(shape)
+        .background(Brush.verticalGradient(listOf(fillTop, fillBottom)))
+        .border(1.dp, Brush.verticalGradient(listOf(rimTop, rimBottom)), shape)
+}
+
+private val CardShape = RoundedCornerShape(28.dp)
+
+@Composable
+fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val dark = LocalExtra.current.dark
+    Column(modifier.fillMaxWidth().glass(CardShape, dark), content = content)
+}
+
+// Slowly drifting colour blobs behind everything, so the glass has something to refract.
+@Composable
+fun GlassBackground(modifier: Modifier = Modifier, accent: Color) {
+    val extra = LocalExtra.current
+    val inf = rememberInfiniteTransition(label = "bg")
+    val t by inf.animateFloat(0f, 6.2832f, infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart), label = "drift")
+    val a = if (extra.dark) 0.55f else 0.42f
+    val glow by animateColorAsState(accent.copy(alpha = a), tween(900), label = "accent")
+    Canvas(modifier.fillMaxSize().background(Brush.verticalGradient(listOf(extra.bgTop, extra.bgBottom)))) {
+        val w = size.width
+        val h = size.height
+        fun blob(c: Color, x: Float, y: Float, r: Float) =
+            drawCircle(Brush.radialGradient(listOf(c, Color.Transparent), Offset(x, y), r), r, Offset(x, y))
+        blob(Brand.Violet.copy(alpha = a), w * (0.15f + 0.08f * cos(t)), h * (0.16f + 0.04f * sin(t)), w * 0.75f)
+        blob(Brand.Cyan.copy(alpha = a * 0.8f), w * (0.90f + 0.06f * sin(t * 1.3f)), h * (0.42f + 0.05f * cos(t)), w * 0.70f)
+        blob(glow, w * (0.45f + 0.10f * sin(t * 0.7f)), h * (0.86f + 0.03f * cos(t * 1.1f)), w * 0.85f)
+    }
+}
+
+@Composable
+private fun pressScale(interaction: MutableInteractionSource): Float {
+    val pressed by interaction.collectIsPressedAsState()
+    val s by animateFloatAsState(if (pressed) 0.92f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "press")
+    return s
+}
+
+// A capsule that floats over the bottom of the screen, like the iOS tab bar.
+@Composable
+fun GlassTabBar(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val dark = LocalExtra.current.dark
+    Row(
+        modifier
+            .navigationBarsPadding()
+            .padding(bottom = 14.dp)
+            .glass(RoundedCornerShape(50), dark, strong = true)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) { content() }
+}
+
+@Composable
+fun GlassTab(@DrawableRes icon: Int, label: String, selected: Boolean = false, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val scale = pressScale(interaction)
+    val bg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent, tween(250), label = "tab",
+    )
+    Column(
+        Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Tab) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Sym(icon, description = label, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, size = 22.dp)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+// A pill that shows the current choice and opens the picker.
+@Composable
+fun GlassPill(title: String, value: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val dark = LocalExtra.current.dark
+    val interaction = remember { MutableInteractionSource() }
+    val scale = pressScale(interaction)
+    Row(
+        modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .glass(RoundedCornerShape(50), dark)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.tertiary))
+        Spacer(Modifier.width(10.dp))
+        Text(title, style = MaterialTheme.typography.labelLarge, color = LocalExtra.current.muted)
+        Spacer(Modifier.width(6.dp))
+        Text(value, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(6.dp))
+        Sym(Ic.chevron, tint = LocalExtra.current.muted, size = 18.dp)
+    }
+}
+
+@Composable
+fun GlassCircleButton(@DrawableRes icon: Int, description: String, onClick: () -> Unit) {
+    val dark = LocalExtra.current.dark
+    val interaction = remember { MutableInteractionSource() }
+    val scale = pressScale(interaction)
+    Box(
+        Modifier
+            .size(44.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .glass(CircleShape, dark)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Sym(icon, description = description, size = 22.dp) }
+}
+
+// An iOS-style sheet that slides up from the bottom over a dimmed backdrop.
+@Composable
+fun GlassSheet(visible: Boolean, title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val dark = LocalExtra.current.dark
+    BackHandler(enabled = visible, onBack = onDismiss)
+    Box(Modifier.fillMaxSize()) {
+        AnimatedVisibility(visible, enter = fadeIn(tween(220)), exit = fadeOut(tween(200))) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (dark) 0.5f else 0.28f))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+            )
+        }
+        AnimatedVisibility(
+            visible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
+            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(220)),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp))
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = if (dark) 0.94f else 0.97f))
+                    .glass(RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp), dark)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.width(38.dp).height(5.dp).clip(RoundedCornerShape(50)).background(LocalExtra.current.muted.copy(alpha = 0.5f)))
+                Spacer(Modifier.height(14.dp))
+                Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+                content()
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+}
+
+// A grid of large glass tiles; the chosen one glows in the brand gradient.
+@Composable
+fun <T> GlassTiles(options: List<Pair<T, String>>, selected: T, columns: Int = 3, onSelect: (T) -> Unit) {
+    val dark = LocalExtra.current.dark
+    val haptics = LocalHapticFeedback.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        options.chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { (value, label) ->
+                    val on = value == selected
+                    val interaction = remember { MutableInteractionSource() }
+                    val scale = pressScale(interaction)
+                    val shape = RoundedCornerShape(22.dp)
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(64.dp)
+                            .graphicsLayer { scaleX = scale; scaleY = scale }
+                            .then(
+                                if (on) Modifier.clip(shape).background(Brush.linearGradient(listOf(Brand.Violet, Brand.Cyan)))
+                                else Modifier.glass(shape, dark),
+                            )
+                            .clickable(interactionSource = interaction, indication = null, role = Role.RadioButton) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(value)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (on) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        )
+                    }
+                }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+fun BoxScope.FadeEdge() {
+    // Soft fade under the floating bar so scrolled content does not collide with it.
+    val extra = LocalExtra.current
+    Box(
+        Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .height(120.dp)
+            .background(Brush.verticalGradient(listOf(Color.Transparent, extra.bgBottom.copy(alpha = 0.85f)))),
+    )
+}

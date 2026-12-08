@@ -3,6 +3,7 @@ package com.fastvpn.app.ui
 import android.content.Intent
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -16,8 +17,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
-import androidx.annotation.DrawableRes
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +26,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,7 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,11 +40,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -80,6 +78,10 @@ fun HomeScreen(
     val coreError by vm.coreError.collectAsStateWithLifecycle()
     val strictDns by vm.privateDnsStrict.collectAsStateWithLifecycle()
     val core by vm.core.collectAsStateWithLifecycle()
+    val avail by vm.modesState.available.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.refreshModes() }
+
+    var modesOpen by rememberSaveable { mutableStateOf(false) }
 
     val firefox = settings.mode == ConnectionMode.FIREFOX
     val phase = when (vpn.status) {
@@ -87,162 +89,181 @@ fun HomeScreen(
         Status.DISCONNECTED -> ButtonPhase.OFF
         else -> ButtonPhase.BUSY
     }
+    val accent = when (phase) {
+        ButtonPhase.ON -> Brand.Teal
+        ButtonPhase.BUSY -> Brand.Amber
+        ButtonPhase.OFF -> Brand.VioletDeep
+    }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(extra.bgTop, extra.bgBottom)))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.logo), null, Modifier.size(36.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            IconButton(onClick = onServers) { Sym(Ic.servers, description = stringResource(R.string.servers)) }
-            IconButton(onClick = onSettings) { Sym(Ic.settings, description = stringResource(R.string.settings)) }
-        }
-        Spacer(Modifier.height(8.dp))
-        val avail by vm.modesState.available.collectAsStateWithLifecycle()
-        LaunchedEffect(Unit) { vm.refreshModes() }
-        Choices(
-            options = listOf(
-                ConnectionMode.AUTO to stringResource(R.string.mode_auto),
-                ConnectionMode.MASQUE to stringResource(R.string.mode_masque),
-                ConnectionMode.WARP to stringResource(R.string.mode_warp_short),
-                ConnectionMode.FIREFOX to stringResource(R.string.mode_firefox_short),
-            ),
-            selected = settings.mode,
-            onSelect = vm::setMode,
-        )
-        Spacer(Modifier.height(6.dp))
-        // The other ways; one missing from this build is left out.
-        Choices(
-            options = listOfNotNull(
-                (ConnectionMode.XRAY to stringResource(R.string.mode_xray)).takeIf { avail.xray },
-                (ConnectionMode.PSIPHON to stringResource(R.string.mode_psiphon)).takeIf { avail.psiphon },
-                (ConnectionMode.TOR to stringResource(R.string.mode_tor)).takeIf { avail.tor },
-                ConnectionMode.DNSTT to stringResource(R.string.mode_dnstt_short),
-                ConnectionMode.SSH to stringResource(R.string.mode_ssh),
-            ),
-            selected = settings.mode,
-            onSelect = vm::setMode,
-        )
+    // Every way to connect, in one list; one missing from this build is left out.
+    val modes = listOfNotNull(
+        ConnectionMode.AUTO to stringResource(R.string.mode_auto),
+        ConnectionMode.MASQUE to stringResource(R.string.mode_masque),
+        ConnectionMode.WARP to stringResource(R.string.mode_warp_short),
+        ConnectionMode.FIREFOX to stringResource(R.string.mode_firefox_short),
+        (ConnectionMode.XRAY to stringResource(R.string.mode_xray)).takeIf { avail.xray },
+        (ConnectionMode.PSIPHON to stringResource(R.string.mode_psiphon)).takeIf { avail.psiphon },
+        (ConnectionMode.TOR to stringResource(R.string.mode_tor)).takeIf { avail.tor },
+        ConnectionMode.DNSTT to stringResource(R.string.mode_dnstt_short),
+        ConnectionMode.SSH to stringResource(R.string.mode_ssh),
+    )
+    val modeName = modes.firstOrNull { it.first == settings.mode }?.second.orEmpty()
 
-        AnimatedVisibility(firefox && strictDns, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Column {
-                Spacer(Modifier.height(12.dp))
-                Hint(Ic.warning, stringResource(R.string.private_dns_hint), stringResource(R.string.open_settings)) {
-                    runCatching {
-                        context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    Box(Modifier.fillMaxSize()) {
+        GlassBackground(accent = accent)
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            // Large title, iOS style.
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.drawable.logo), null, Modifier.size(34.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                GlassCircleButton(Ic.settings, stringResource(R.string.settings), onSettings)
+            }
+
+            Spacer(Modifier.height(18.dp))
+            GlassPill(stringResource(R.string.mode_title), modeName, onClick = { modesOpen = true })
+
+            AnimatedVisibility(firefox && strictDns, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Column {
+                    Spacer(Modifier.height(12.dp))
+                    Hint(Ic.warning, stringResource(R.string.private_dns_hint), stringResource(R.string.open_settings)) {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
                     }
                 }
             }
-        }
 
-        Spacer(Modifier.height(18.dp))
-        ConnectButton(
-            phase = phase,
-            label = stringResource(if (vpn.status == Status.DISCONNECTED) R.string.btn_connect else R.string.btn_disconnect),
-            onClick = onToggle,
-        )
-        StatusLine(vpn)
-        Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(20.dp))
+            ConnectButton(
+                phase = phase,
+                label = stringResource(if (vpn.status == Status.DISCONNECTED) R.string.btn_connect else R.string.btn_disconnect),
+                onClick = onToggle,
+                size = 260.dp,
+            )
+            StatusLine(vpn)
+            Spacer(Modifier.height(22.dp))
 
-        AnimatedVisibility(vpn.errorRes != 0, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            Column {
-                Hint(
-                    Ic.warning,
-                    if (vpn.errorRes != 0) stringResource(vpn.errorRes) + (if (vpn.errorDetail.isNotBlank()) "\n" + vpn.errorDetail else "") else "",
-                    stringResource(R.string.dismiss),
-                ) { vm.clearError() }
+            AnimatedVisibility(vpn.errorRes != 0, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                Column {
+                    Hint(
+                        Ic.warning,
+                        if (vpn.errorRes != 0) stringResource(vpn.errorRes) + (if (vpn.errorDetail.isNotBlank()) "\n" + vpn.errorDetail else "") else "",
+                        stringResource(R.string.dismiss),
+                    ) { vm.clearError() }
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+
+            if (firefox && (coreError.isNotEmpty() || (accountsLoaded && accounts.isEmpty()))) {
+                SignInCard(coreError, onSignIn)
                 Spacer(Modifier.height(12.dp))
             }
-        }
 
-        if (firefox && (coreError.isNotEmpty() || (accountsLoaded && accounts.isEmpty()))) {
-            SignInCard(coreError, onSignIn)
+            // Exit location: the live one while connected, else the chosen one.
+            val live = vpn.status == Status.CONNECTED && vpn.mode == settings.mode && vpn.server.isNotBlank()
+            val (code, label) = when {
+                live -> vpn.serverCode to vpn.server
+                settings.mode == ConnectionMode.AUTO -> "warp" to (
+                    if (vpn.status == Status.CONNECTING && core?.step?.isNotEmpty() == true) {
+                        stringResource(R.string.auto_trying, stepName(core?.step.orEmpty()))
+                    } else {
+                        stringResource(R.string.auto_hint_short)
+                    }
+                )
+                settings.mode == ConnectionMode.XRAY -> "warp" to (
+                    settings.xrayConfigs.firstOrNull { it.link == settings.xrayPick }?.name
+                        ?: stringResource(R.string.xray_best_count, settings.xrayConfigs.size)
+                )
+                settings.mode == ConnectionMode.PSIPHON -> "warp" to (
+                    settings.psiphonRegion.takeIf { it.isNotEmpty() }?.let { Countries.label(context, it, "", it) }
+                        ?: stringResource(R.string.psiphon_best)
+                )
+                settings.mode == ConnectionMode.TOR -> "warp" to stringResource(R.string.mode_tor) + (if (settings.torOverMasque) " · MASQUE" else "")
+                settings.mode == ConnectionMode.DNSTT -> "warp" to settings.dnsttDomain.ifEmpty { stringResource(R.string.not_set_up) }
+                settings.mode == ConnectionMode.SSH -> "warp" to settings.sshHost.ifEmpty { stringResource(R.string.not_set_up) }
+                settings.mode == ConnectionMode.MASQUE -> "warp" to stringResource(R.string.mode_masque) + " · " + settings.masqueSni
+                !firefox -> "warp" to (settings.warpEndpoint.ifEmpty { stringResource(R.string.warp_fastest) })
+                settings.mozLocation.isEmpty() -> "" to stringResource(R.string.moz_recommended)
+                else -> {
+                    val loc = locations.firstOrNull { it.code.equals(settings.mozLocation, ignoreCase = true) }
+                    settings.mozLocation to Countries.label(context, settings.mozLocation, loc?.city.orEmpty(), settings.mozLocationName)
+                }
+            }
+            GlassCard {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onServers)
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AnimatedContent(code, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "flag") { c ->
+                        when {
+                            !firefox -> Sym(Ic.bolt, tint = MaterialTheme.colorScheme.primary, size = 32.dp)
+                            c.isEmpty() -> Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = 32.dp)
+                            else -> Flag(c, size = 32.dp)
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(
+                                when {
+                                    firefox -> R.string.location
+                                    settings.mode.stream -> R.string.mode_settings
+                                    else -> R.string.warp_servers
+                                },
+                            ),
+                            style = MaterialTheme.typography.labelMedium, color = extra.muted,
+                        )
+                        Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Sym(Ic.chevron, tint = extra.muted, size = 20.dp)
+                }
+            }
+
             Spacer(Modifier.height(12.dp))
+            AnimatedVisibility(
+                vpn.status == Status.CONNECTED,
+                enter = slideInVertically(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow)) { it / 3 } + fadeIn(),
+                exit = slideOutVertically { it / 3 } + fadeOut(),
+            ) { Stats(vpn) }
+
+            if (!firefox && core?.warpPlus == true) {
+                Spacer(Modifier.height(8.dp))
+                Text(stringResource(R.string.warp_plus), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
+            }
+            // Room for the floating bar.
+            Spacer(Modifier.height(130.dp))
         }
 
-        // Exit location: the live one while connected, else the chosen one.
-        val live = vpn.status == Status.CONNECTED && vpn.mode == settings.mode && vpn.server.isNotBlank()
-        val (code, label) = when {
-            live -> vpn.serverCode to vpn.server
-            settings.mode == ConnectionMode.AUTO -> "warp" to (
-                if (vpn.status == Status.CONNECTING && core?.step?.isNotEmpty() == true) {
-                    stringResource(R.string.auto_trying, stepName(core?.step.orEmpty()))
-                } else {
-                    stringResource(R.string.auto_hint_short)
-                }
-            )
-            settings.mode == ConnectionMode.XRAY -> "warp" to (
-                settings.xrayConfigs.firstOrNull { it.link == settings.xrayPick }?.name
-                    ?: stringResource(R.string.xray_best_count, settings.xrayConfigs.size)
-            )
-            settings.mode == ConnectionMode.PSIPHON -> "warp" to (
-                settings.psiphonRegion.takeIf { it.isNotEmpty() }?.let { Countries.label(context, it, "", it) }
-                    ?: stringResource(R.string.psiphon_best)
-            )
-            settings.mode == ConnectionMode.TOR -> "warp" to stringResource(R.string.mode_tor) + (if (settings.torOverMasque) " · MASQUE" else "")
-            settings.mode == ConnectionMode.DNSTT -> "warp" to settings.dnsttDomain.ifEmpty { stringResource(R.string.not_set_up) }
-            settings.mode == ConnectionMode.SSH -> "warp" to settings.sshHost.ifEmpty { stringResource(R.string.not_set_up) }
-            settings.mode == ConnectionMode.MASQUE -> "warp" to stringResource(R.string.mode_masque) + " · " + settings.masqueSni
-            !firefox -> "warp" to (settings.warpEndpoint.ifEmpty { stringResource(R.string.warp_fastest) })
-            settings.mozLocation.isEmpty() -> "" to stringResource(R.string.moz_recommended)
-            else -> {
-                val loc = locations.firstOrNull { it.code.equals(settings.mozLocation, ignoreCase = true) }
-                settings.mozLocation to Countries.label(context, settings.mozLocation, loc?.city.orEmpty(), settings.mozLocationName)
+        FadeEdge()
+
+        // The actions live where the thumb is: a floating glass bar.
+        GlassTabBar(Modifier.align(Alignment.BottomCenter)) {
+            GlassTab(Ic.bolt, stringResource(R.string.mode_title), selected = modesOpen) { modesOpen = true }
+            GlassTab(Ic.servers, stringResource(R.string.servers), onClick = onServers)
+            GlassTab(Ic.settings, stringResource(R.string.settings), onClick = onSettings)
+        }
+
+        GlassSheet(visible = modesOpen, title = stringResource(R.string.mode_title), onDismiss = { modesOpen = false }) {
+            GlassTiles(options = modes, selected = settings.mode) {
+                vm.setMode(it)
+                modesOpen = false
             }
         }
-        Card {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onServers)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AnimatedContent(code, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "flag") { c ->
-                    when {
-                        !firefox -> Sym(Ic.bolt, tint = MaterialTheme.colorScheme.primary, size = 32.dp)
-                        c.isEmpty() -> Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = 32.dp)
-                        else -> Flag(c, size = 32.dp)
-                    }
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        stringResource(
-                            when {
-                                firefox -> R.string.location
-                                settings.mode.stream -> R.string.mode_settings
-                                else -> R.string.warp_servers
-                            },
-                        ),
-                        style = MaterialTheme.typography.labelMedium, color = extra.muted,
-                    )
-                    Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Sym(Ic.chevron, tint = extra.muted, size = 20.dp)
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        AnimatedVisibility(
-            vpn.status == Status.CONNECTED,
-            enter = slideInVertically(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow)) { it / 3 } + fadeIn(),
-            exit = slideOutVertically { it / 3 } + fadeOut(),
-        ) { Stats(vpn) }
-
-        if (!firefox && core?.warpPlus == true) {
-            Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.warp_plus), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
-        }
-        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -265,7 +286,7 @@ private fun StatusLine(vpn: UiState) {
         label = "status",
     ) {
         Text(
-            it, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+            it, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
             color = if (vpn.status == Status.CONNECTED) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -300,8 +321,8 @@ private fun Stats(vpn: UiState) {
 
 @Composable
 private fun Stat(@DrawableRes icon: Int, title: String, value: String, total: String, tint: Color, modifier: Modifier) {
-    Card(modifier) {
-        Column(Modifier.padding(12.dp)) {
+    GlassCard(modifier) {
+        Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Sym(icon, tint = tint, size = 18.dp)
                 Spacer(Modifier.width(4.dp))
@@ -318,8 +339,8 @@ private fun Stat(@DrawableRes icon: Int, title: String, value: String, total: St
 
 @Composable
 private fun SignInCard(coreError: String, onSignIn: () -> Unit) {
-    Card {
-        Column(Modifier.padding(16.dp)) {
+    GlassCard {
+        Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Sym(Ic.account, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(10.dp))
