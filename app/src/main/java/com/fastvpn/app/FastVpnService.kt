@@ -171,6 +171,7 @@ class FastVpnService : VpnService() {
         }
         val s = AppSettings.value
         var routes: IranRoutes? = null
+        var firefoxReady = false
         when (mode) {
             ConnectionMode.FIREFOX -> {
                 if (EngineCore.accounts().none { it.enabled }) return Ended(R.string.err_no_account, retry = false)
@@ -178,9 +179,15 @@ class FastVpnService : VpnService() {
                 EngineCore.command("net 1")
                 EngineCore.command("on")
             }
-            ConnectionMode.WARP -> {
-                runCatching { EngineCore.warpEndpoint(s.warpEndpoint) }
+            ConnectionMode.WARP, ConnectionMode.MASQUE, ConnectionMode.AUTO -> {
+                if (mode != ConnectionMode.MASQUE) runCatching { EngineCore.warpEndpoint(s.warpEndpoint) }
                 if (s.bypassIran) routes = runCatching { EngineCore.iranRoutes() }.getOrNull()
+                // Auto ends with Firefox when an account is there.
+                if (mode == ConnectionMode.AUTO && runCatching { EngineCore.accounts().any { it.enabled } }.getOrDefault(false)) {
+                    runCatching { EngineCore.setIranDirect(s.bypassIran) }
+                    EngineCore.command("net 1")
+                    firefoxReady = true
+                }
             }
         }
         VpnState.set(Status.CONNECTING, blocked = false)
@@ -188,10 +195,16 @@ class FastVpnService : VpnService() {
         val pfd = tun ?: establishTun(mode, routes)?.also { tun = it }
             ?: return Ended(R.string.err_vpn_permission, retry = false)
         watchNetwork()
-        val mtu = if (mode == ConnectionMode.WARP) Config.MTU_WARP else Config.MTU_FIREFOX
-        val wire = if (mode == ConnectionMode.WARP) "warp" else "firefox"
-        EngineCore.sendTun(this, pfd, wire, mtu)?.let { err ->
-            return Ended(if (mode == ConnectionMode.WARP) R.string.err_warp_failed else R.string.err_tun_failed, err)
+        val mtu = if (mode.tunnel) Config.MTU_WARP else Config.MTU_FIREFOX
+        val masque = MasqueOptions(s.masqueSni, s.masqueTransport.wire)
+        EngineCore.sendTun(this, pfd, mode.name.lowercase(), mtu, masque, firefoxReady)?.let { err ->
+            val res = when (mode) {
+                ConnectionMode.WARP -> R.string.err_warp_failed
+                ConnectionMode.MASQUE -> R.string.err_masque_failed
+                ConnectionMode.AUTO -> R.string.err_auto_failed
+                ConnectionMode.FIREFOX -> R.string.err_tun_failed
+            }
+            return Ended(res, err)
         }
         return monitor(mode)
     }
@@ -212,7 +225,7 @@ class FastVpnService : VpnService() {
                 continue
             }
             if (st.state == "off" || st.state.isEmpty()) return Ended(R.string.err_tun_failed)
-            if (mode == ConnectionMode.FIREFOX && !st.coreOn) {
+            if (st.mode == "firefox" && !st.coreOn) {
                 val code = engineFailure()
                 val retry = code in setOf("no_network", "unreachable", "server", "", "waiting_for_network", "other")
                 return Ended(EngineErrors.messageFor(code), engineDetail, retry)
@@ -222,7 +235,7 @@ class FastVpnService : VpnService() {
                 "connected" -> {
                     if (sessionStart == 0L) sessionStart = SystemClock.elapsedRealtime()
                     if (!named || tick % 15 == 0 || VpnState.state.value.status != Status.CONNECTED) {
-                        val (name, code) = locationName(mode)
+                        val (name, code) = locationName(st.mode, st.auto)
                         VpnState.connected(name, code, sessionStart)
                         named = true
                     }
@@ -258,11 +271,17 @@ class FastVpnService : VpnService() {
 
     // The place the traffic leaves from: the country in the phone's language,
     // and the city only when the server names one.
-    private suspend fun locationName(mode: ConnectionMode): Pair<String, String> {
-        if (mode == ConnectionMode.WARP) {
+    private suspend fun locationName(mode: String, auto: Boolean): Pair<String, String> {
+        val prefix = if (auto) getString(R.string.mode_auto) + " · " else ""
+        if (mode == "warp") {
             val w = runCatching { EngineCore.warp() }.getOrNull()
             val label = getString(R.string.mode_warp) + if (w?.plus == true) " +" else ""
-            return label to "warp"
+            return prefix + label to "warp"
+        }
+        if (mode == "masque") {
+            val m = runCatching { EngineCore.masque() }.getOrNull()
+            val how = m?.let { listOf(it.transport.uppercase(), it.sni).filter { p -> p.isNotBlank() }.joinToString(" · ") }.orEmpty()
+            return prefix + getString(R.string.mode_masque) + (if (how.isNotEmpty()) " ($how)" else "") to "warp"
         }
         return try {
             val st = EngineCore.status()
@@ -281,12 +300,12 @@ class FastVpnService : VpnService() {
         val s = AppSettings.value
         val b = Builder()
             .setSession(getString(R.string.app_name))
-            .setMtu(if (mode == ConnectionMode.WARP) Config.MTU_WARP else Config.MTU_FIREFOX)
+            .setMtu(if (mode.tunnel) Config.MTU_WARP else Config.MTU_FIREFOX)
             .addAddress(Config.VPN_ADDRESS, Config.VPN_PREFIX)
             // IPv6 into the tunnel too, so it cannot leak around it.
             .addAddress(Config.VPN_ADDRESS_V6, Config.VPN_PREFIX_V6)
             .addRoute("::", 0)
-        if (mode == ConnectionMode.WARP) Config.WARP_DNS.forEach { b.addDnsServer(it) } else b.addDnsServer(Config.VPN_DNS)
+        if (mode.tunnel) Config.WARP_DNS.forEach { b.addDnsServer(it) } else b.addDnsServer(Config.VPN_DNS)
         addRoutes(b, mode, routes)
         when (s.splitMode) {
             SplitMode.ONLY -> {
@@ -337,7 +356,7 @@ class FastVpnService : VpnService() {
     // out; older versions only route everything else, minus Iran's smaller
     // blocks (iproutes in the core).
     private fun addRoutes(b: Builder, mode: ConnectionMode, routes: IranRoutes?) {
-        if (mode != ConnectionMode.WARP || routes == null) {
+        if (!mode.tunnel || routes == null) {
             b.addRoute("0.0.0.0", 0)
             return
         }

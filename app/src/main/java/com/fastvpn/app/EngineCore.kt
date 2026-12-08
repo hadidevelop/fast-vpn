@@ -46,8 +46,20 @@ data class MozLocation(
     val ping: Long,
 )
 
+// MASQUE settings sent with the TUN descriptor.
+data class MasqueOptions(val sni: String, val transport: String)
+
+data class MasqueInfo(
+    val connected: Boolean,
+    val endpoint: String,
+    val transport: String,
+    val sni: String,
+    val error: String,
+)
+
 data class CoreStatus(
     val mode: String,
+    val auto: Boolean,
     val state: String,
     val error: String,
     val pingMs: Long,
@@ -383,14 +395,30 @@ object EngineCore {
 
     // Hands the TUN descriptor to the core with the mode; the core answers once
     // the VPN runs (WARP: once it is connected).
-    suspend fun sendTun(context: Context, tun: ParcelFileDescriptor, mode: String, mtu: Int): String? =
+    suspend fun sendTun(
+        context: Context,
+        tun: ParcelFileDescriptor,
+        mode: String,
+        mtu: Int,
+        masque: MasqueOptions? = null,
+        firefox: Boolean = false,
+    ): String? =
         withContext(Dispatchers.IO) {
             val socket = LocalSocket()
             try {
                 socket.connect(LocalSocketAddress(tunSocket(context).absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
-                socket.soTimeout = 100_000
+                // Auto may try MASQUE and WARP in turn before it answers.
+                socket.soTimeout = 150_000
                 socket.setFileDescriptorsForSend(arrayOf(tun.fileDescriptor))
-                val line = JSONObject().put("mode", mode).put("mtu", mtu).toString() + "\n"
+                val req = JSONObject().put("mode", mode).put("mtu", mtu).put("firefox", firefox)
+                if (masque != null) {
+                    req.put(
+                        "masque",
+                        JSONObject().put("sni", masque.sni).put("transport", masque.transport)
+                            .put("prefer_ipv6", true).put("iran", true),
+                    )
+                }
+                val line = req.toString() + "\n"
                 socket.outputStream.write(line.toByteArray())
                 socket.outputStream.flush()
                 val reply = BufferedReader(InputStreamReader(socket.inputStream)).readLine()
@@ -425,6 +453,7 @@ object EngineCore {
         val j = JSONObject(api("GET", "/api/mobile/status", timeoutMs = 5_000))
         return CoreStatus(
             mode = j.optString("mode"),
+            auto = j.optBoolean("auto"),
             state = j.optString("state"),
             error = j.optString("error"),
             pingMs = j.optLong("ping_ms", -1),
@@ -452,6 +481,17 @@ object EngineCore {
                 val e = arr.getJSONObject(it)
                 WarpEndpoint(e.optString("endpoint"), e.optLong("ping_ms", -1))
             },
+        )
+    }
+
+    suspend fun masque(): MasqueInfo {
+        val j = JSONObject(api("GET", "/api/mobile/masque"))
+        return MasqueInfo(
+            connected = j.optBoolean("connected"),
+            endpoint = j.optString("endpoint"),
+            transport = j.optString("transport"),
+            sni = j.optString("sni"),
+            error = j.optString("error"),
         )
     }
 

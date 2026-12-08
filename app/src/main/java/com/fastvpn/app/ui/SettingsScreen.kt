@@ -36,8 +36,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.AppSettings
+import com.fastvpn.app.Config
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.Language
+import com.fastvpn.app.MasqueTransport
 import com.fastvpn.app.MozAccount
 import com.fastvpn.app.R
 import com.fastvpn.app.SplitMode
@@ -119,7 +121,7 @@ fun SettingsScreen(
 
         SectionTitle(stringResource(R.string.routing_section))
         Card {
-            val iranHint = if (s.mode == ConnectionMode.WARP && Build.VERSION.SDK_INT < 33 && coverage >= 0) {
+            val iranHint = if (s.mode.tunnel && Build.VERSION.SDK_INT < 33 && coverage >= 0) {
                 stringResource(R.string.bypass_iran_warp_old, (coverage * 100).roundToInt())
             } else {
                 stringResource(R.string.bypass_iran_hint)
@@ -139,6 +141,46 @@ fun SettingsScreen(
                 if (core?.share?.on == true) stringResource(R.string.sharing_on) else stringResource(R.string.sharing_hint),
                 onShare,
             )
+        }
+
+        SectionTitle(stringResource(R.string.masque_section))
+        Card {
+            Column(Modifier.padding(16.dp)) {
+                Text(stringResource(R.string.masque_transport), style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(8.dp))
+                Choices(
+                    listOf(
+                        MasqueTransport.AUTO to stringResource(R.string.masque_transport_auto),
+                        MasqueTransport.H2 to "HTTP/2",
+                        MasqueTransport.H3 to "HTTP/3",
+                    ),
+                    s.masqueTransport, vm::setMasqueTransport,
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(stringResource(R.string.masque_sni), style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(8.dp))
+                var sni by rememberSaveable(s.masqueSni) { mutableStateOf(s.masqueSni) }
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    OutlinedTextField(
+                        sni, { sni = it.trim() }, Modifier.fillMaxWidth(),
+                        placeholder = { Text(Config.MASQUE_SNI) },
+                        singleLine = true, shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+                    )
+                }
+                Text(stringResource(R.string.masque_sni_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { sni = Config.MASQUE_SNI; vm.setMasqueSni(Config.MASQUE_SNI) }) {
+                        Text(stringResource(R.string.masque_sni_default))
+                    }
+                    Button(
+                        onClick = { vm.setMasqueSni(sni) },
+                        enabled = sni.isNotBlank() && sni != s.masqueSni,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(stringResource(R.string.apply)) }
+                }
+            }
         }
 
         SectionTitle(stringResource(R.string.warp_section))

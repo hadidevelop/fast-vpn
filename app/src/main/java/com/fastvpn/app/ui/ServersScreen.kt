@@ -50,6 +50,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fastvpn.app.Config
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.MozLocation
 import com.fastvpn.app.R
@@ -59,6 +60,7 @@ fun ServersScreen(vm: MainViewModel, onBack: () -> Unit, onSignIn: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val extra = LocalExtra.current
     val firefox = settings.mode == ConnectionMode.FIREFOX
+    val masque = settings.mode == ConnectionMode.MASQUE
     val busy by (if (firefox) vm.pinging else vm.scanning).collectAsStateWithLifecycle()
 
     LaunchedEffect(firefox) { if (firefox) vm.refreshMozilla() else vm.refreshWarp() }
@@ -73,10 +75,18 @@ fun ServersScreen(vm: MainViewModel, onBack: () -> Unit, onSignIn: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Sym(Ic.back, description = stringResource(R.string.back)) }
             Text(
-                stringResource(if (firefox) R.string.choose_location else R.string.warp_servers),
+                stringResource(
+                    when {
+                        firefox -> R.string.choose_location
+                        masque -> R.string.masque_sni
+                        else -> R.string.warp_servers
+                    },
+                ),
                 style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
             )
-            if (busy) {
+            if (masque) {
+                // Nothing to scan: the core scans MASQUE gateways when it connects.
+            } else if (busy) {
                 CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), strokeWidth = 2.dp)
             } else {
                 IconButton(onClick = { if (firefox) vm.pingLocations() else vm.scanWarp() }) {
@@ -85,7 +95,11 @@ fun ServersScreen(vm: MainViewModel, onBack: () -> Unit, onSignIn: () -> Unit) {
             }
         }
         AnimatedVisibility(busy, enter = fadeIn(), exit = fadeOut()) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (firefox) MozillaList(vm, settings.mozLocation, onSignIn) else WarpList(vm, settings.warpEndpoint)
+        when {
+            firefox -> MozillaList(vm, settings.mozLocation, onSignIn)
+            masque -> MasqueList(vm, settings.masqueSni)
+            else -> WarpList(vm, settings.warpEndpoint)
+        }
     }
 }
 
@@ -143,6 +157,23 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
                 ping = loc.ping,
                 selected = selected.equals(loc.code, ignoreCase = true),
             ) { vm.pickLocation(loc.code, loc.name) }
+        }
+    }
+}
+
+@Composable
+private fun MasqueList(vm: MainViewModel, selected: String) {
+    val names = (Config.MASQUE_SNIS + selected).distinct()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
+        item {
+            Text(stringResource(R.string.masque_sni_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+            Spacer(Modifier.height(8.dp))
+        }
+        items(names) { name ->
+            ServerRow(
+                lead = { Sym(Ic.bolt, tint = Brand.Amber, size = 28.dp) },
+                title = name, ping = 0, selected = selected == name, ltr = true,
+            ) { vm.setMasqueSni(name) }
         }
     }
 }

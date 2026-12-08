@@ -143,7 +143,11 @@ jobs:
             unzip -l "$apk" | grep -q 'libfastcore.so' || { echo "::error::$apk has no core"; fail=1; }
           done
           [ "$fail" = 0 ]
-          sha256sum dist/*
+          (cd dist && sha256sum *.apk *.tar.gz > "FastVPN-${VERSION_NAME}-SHA256SUMS.txt" && cat "FastVPN-${VERSION_NAME}-SHA256SUMS.txt")
+          for apk in dist/*.apk; do
+            if unzip -l "$apk" | grep -q ' lib/x86/'; then echo "::error::$apk carries x86 libraries"; fail=1; fi
+          done
+          [ "$fail" = 0 ]
 
       - name: Upload APKs as workflow artifact
         uses: actions/upload-artifact@v7
@@ -152,6 +156,7 @@ jobs:
           path: |
             dist/*.apk
             dist/*.tar.gz
+            dist/*.txt
           if-no-files-found: error
 
       - name: Create release
@@ -162,6 +167,9 @@ jobs:
           files: |
             dist/FastVPN-${{ env.VERSION_NAME }}-universal.apk
             dist/FastVPN-${{ env.VERSION_NAME }}-armeabi-v7a.apk
+            dist/FastVPN-${{ env.VERSION_NAME }}-arm64-v8a.apk
+            dist/FastVPN-${{ env.VERSION_NAME }}-x86_64.apk
             dist/fast-vpn-${{ env.VERSION_NAME }}-source.tar.gz
+            dist/FastVPN-${{ env.VERSION_NAME }}-SHA256SUMS.txt
           generate_release_notes: true
           fail_on_unmatched_files: true

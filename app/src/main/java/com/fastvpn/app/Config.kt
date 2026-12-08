@@ -15,6 +15,10 @@ object Config {
     const val MTU_FIREFOX = 1500
     const val MTU_WARP = 1280
 
+    // MASQUE: the TLS name sent by default and the ones offered.
+    const val MASQUE_SNI = "chatgpt.com"
+    val MASQUE_SNIS = listOf("chatgpt.com", "consumer-masque.cloudflareclient.com", "discord.com", "www.bing.com")
+
     const val SHARE_PORT = 10808
 
     const val STATUS_INTERVAL_MS = 1_000L

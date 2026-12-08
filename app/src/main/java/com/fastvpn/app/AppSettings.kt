@@ -5,7 +5,15 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-enum class ConnectionMode { FIREFOX, WARP }
+enum class ConnectionMode {
+    FIREFOX, WARP, MASQUE, AUTO;
+
+    // Carried over a WARP or MASQUE tunnel (Auto mostly is).
+    val tunnel: Boolean get() = this != FIREFOX
+}
+
+// MASQUE transport: auto, HTTP/2 or HTTP/3.
+enum class MasqueTransport(val wire: String) { AUTO("auto"), H2("h2"), H3("h3") }
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -28,6 +36,8 @@ data class SettingsSnapshot(
     val mozLocation: String = "",
     val mozLocationName: String = "",
     val warpEndpoint: String = "",
+    val masqueSni: String = Config.MASQUE_SNI,
+    val masqueTransport: MasqueTransport = MasqueTransport.AUTO,
     val sharePort: Int = Config.SHARE_PORT,
     val shareUser: String = "",
     val sharePass: String = "",
@@ -69,6 +79,8 @@ object AppSettings {
         mozLocation = prefs.getString("moz_location", "").orEmpty(),
         mozLocationName = prefs.getString("moz_location_name", "").orEmpty(),
         warpEndpoint = prefs.getString("warp_endpoint", "").orEmpty(),
+        masqueSni = prefs.getString("masque_sni", null)?.takeIf { it.isNotBlank() } ?: Config.MASQUE_SNI,
+        masqueTransport = enumOf("masque_transport", MasqueTransport.AUTO),
         sharePort = prefs.getInt("share_port", Config.SHARE_PORT),
         shareUser = secret.getString("share_user", "").orEmpty(),
         sharePass = secret.getString("share_pass", "").orEmpty(),
@@ -91,6 +103,8 @@ object AppSettings {
     fun setSplitMode(m: SplitMode) = edit { putString("split_mode", m.name) }
     fun setSplitApps(apps: Set<String>) = edit { putStringSet("split_apps", apps) }
     fun setWarpEndpoint(ep: String) = edit { putString("warp_endpoint", ep) }
+    fun setMasqueSni(sni: String) = edit { putString("masque_sni", sni.trim().lowercase()) }
+    fun setMasqueTransport(t: MasqueTransport) = edit { putString("masque_transport", t.name) }
     fun setMozLocation(code: String, name: String) = edit {
         putString("moz_location", code)
         putString("moz_location_name", name)

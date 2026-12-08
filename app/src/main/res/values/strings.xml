@@ -227,4 +227,18 @@
     <string name="country_th">تایلند</string>
     <string name="country_us">آمریکا</string>
     <string name="country_za">آفریقای جنوبی</string>
+    <string name="mode_auto">خودکار</string>
+    <string name="mode_masque" translatable="false">MASQUE</string>
+    <string name="mode_warp_short" translatable="false">WARP</string>
+    <string name="mode_firefox_short">فایرفاکس</string>
+    <string name="auto_hint_short">بهترین راه به‌طور خودکار</string>
+    <string name="err_masque_failed">به MASQUE وصل نشد. در تنظیمات نام SNI دیگری یا HTTP/2 را امتحان کنید.</string>
+    <string name="err_auto_failed">هیچ راهی وصل نشد (MASQUE و WARP).</string>
+    <string name="masque_section" translatable="false">MASQUE</string>
+    <string name="masque_transport">پروتکل</string>
+    <string name="masque_transport_auto">خودکار</string>
+    <string name="masque_sni">نام SNI</string>
+    <string name="masque_sni_hint">نامی که در دست‌دادن TLS فرستاده می‌شود. اگر نامی مسدود شد، نام دیگری را امتحان کنید.</string>
+    <string name="masque_sni_default">پیش‌فرض</string>
+    <string name="masque_sni_invalid">SNI باید نام یک میزبان باشد، مثل chatgpt.com</string>
 </resources>

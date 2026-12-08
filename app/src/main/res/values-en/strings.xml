@@ -220,4 +220,15 @@
     <string name="country_th">Thailand</string>
     <string name="country_us">United States</string>
     <string name="country_za">South Africa</string>
+    <string name="mode_auto">Auto</string>
+    <string name="mode_firefox_short">Firefox</string>
+    <string name="auto_hint_short">Best path, picked automatically</string>
+    <string name="err_masque_failed">Could not connect over MASQUE. Try another SNI name or HTTP/2 in Settings.</string>
+    <string name="err_auto_failed">No way connected (MASQUE and WARP).</string>
+    <string name="masque_transport">Protocol</string>
+    <string name="masque_transport_auto">Auto</string>
+    <string name="masque_sni">SNI name</string>
+    <string name="masque_sni_hint">The name sent in the TLS handshake. If one name is blocked, try another.</string>
+    <string name="masque_sni_default">Default</string>
+    <string name="masque_sni_invalid">The SNI must be a host name, like chatgpt.com</string>
 </resources>

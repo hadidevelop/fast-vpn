@@ -12,6 +12,7 @@ import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.CoreStatus
 import com.fastvpn.app.EngineCore
 import com.fastvpn.app.EngineErrors
+import com.fastvpn.app.MasqueTransport
 import com.fastvpn.app.MozAccount
 import com.fastvpn.app.MozLocation
 import com.fastvpn.app.NetUtil
@@ -242,8 +243,25 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         AppSettings.setWarpEndpoint(endpoint)
         viewModelScope.launch {
             runCatching { EngineCore.warpEndpoint(endpoint) }.onFailure { sayError(it) }
-            if (vpn.value.mode == ConnectionMode.WARP) VpnControl.restartIfRunning(app)
+            if (vpn.value.mode == ConnectionMode.WARP || vpn.value.mode == ConnectionMode.AUTO) VpnControl.restartIfRunning(app)
         }
+    }
+
+    fun setMasqueSni(sni: String) {
+        val name = sni.trim().lowercase()
+        if (name.isEmpty() || name == settings.value.masqueSni) return
+        if (!name.contains('.') || name.any { it == ' ' || it == '/' || it == ':' || it == '@' }) {
+            say(R.string.masque_sni_invalid)
+            return
+        }
+        AppSettings.setMasqueSni(name)
+        if (vpn.value.mode == ConnectionMode.MASQUE || vpn.value.mode == ConnectionMode.AUTO) VpnControl.restartIfRunning(app)
+    }
+
+    fun setMasqueTransport(t: MasqueTransport) {
+        if (t == settings.value.masqueTransport) return
+        AppSettings.setMasqueTransport(t)
+        if (vpn.value.mode == ConnectionMode.MASQUE) VpnControl.restartIfRunning(app)
     }
 
     fun applyWarpLicense(key: String) {
@@ -253,7 +271,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 _warp.value = EngineCore.warpLicense(key.trim())
                 say(R.string.warp_license_applied)
-                if (vpn.value.mode == ConnectionMode.WARP) VpnControl.restartIfRunning(app)
+                if (vpn.value.mode.tunnel) VpnControl.restartIfRunning(app)
             } catch (e: Exception) {
                 sayError(e)
             } finally {
@@ -268,7 +286,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         AppSettings.setBypassIran(on)
         viewModelScope.launch {
             runCatching { EngineCore.setIranDirect(on) }
-            if (vpn.value.mode == ConnectionMode.WARP) VpnControl.restartIfRunning(app)
+            if (vpn.value.mode.tunnel) VpnControl.restartIfRunning(app)
         }
     }
 

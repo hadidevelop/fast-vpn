@@ -5,8 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = "3.1.0"
-val appVersionCode = 1001
+val appVersionName = "3.2.0"
+val appVersionCode = 1002
 
 // Where the GPL source of this version is published.
 val sourceUrl = "https://github.com/hadidevelop/fast-vpn/releases"
@@ -81,6 +81,9 @@ android {
         jniLibs {
             // libfastcore.so is an executable started from nativeLibraryDir, so libs must be extracted.
             useLegacyPackaging = true
+            // The core is built for armeabi-v7a, arm64-v8a and x86_64 only; keep
+            // any x86 library a dependency brings out of the universal APK.
+            excludes += setOf("lib/x86/**")
         }
     }
 

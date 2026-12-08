@@ -108,8 +108,10 @@ fun HomeScreen(
         Spacer(Modifier.height(8.dp))
         Choices(
             options = listOf(
-                ConnectionMode.FIREFOX to stringResource(R.string.mode_mozilla),
-                ConnectionMode.WARP to stringResource(R.string.mode_warp),
+                ConnectionMode.AUTO to stringResource(R.string.mode_auto),
+                ConnectionMode.MASQUE to stringResource(R.string.mode_masque),
+                ConnectionMode.WARP to stringResource(R.string.mode_warp_short),
+                ConnectionMode.FIREFOX to stringResource(R.string.mode_firefox_short),
             ),
             selected = settings.mode,
             onSelect = vm::setMode,
@@ -155,6 +157,8 @@ fun HomeScreen(
         val live = vpn.status == Status.CONNECTED && vpn.mode == settings.mode && vpn.server.isNotBlank()
         val (code, label) = when {
             live -> vpn.serverCode to vpn.server
+            settings.mode == ConnectionMode.AUTO -> "warp" to stringResource(R.string.auto_hint_short)
+            settings.mode == ConnectionMode.MASQUE -> "warp" to stringResource(R.string.mode_masque) + " · " + settings.masqueSni
             !firefox -> "warp" to (settings.warpEndpoint.ifEmpty { stringResource(R.string.warp_fastest) })
             settings.mozLocation.isEmpty() -> "" to stringResource(R.string.moz_recommended)
             else -> {
