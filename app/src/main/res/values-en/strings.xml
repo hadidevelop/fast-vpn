@@ -44,6 +44,9 @@
     <string name="servers">Servers</string>
     <string name="moz_recommended">Mozilla\'s pick</string>
     <string name="moz_fastest">Fastest location</string>
+    <string name="moz_fastest_choice">⚡ Fastest</string>
+    <string name="fastest_hint">Tests every location before each connect and uses the fastest</string>
+    <string name="status_finding_fastest">Finding fastest…</string>
     <string name="mozilla_servers">Mozilla servers</string>
     <string name="warp_fastest">Fastest WARP server</string>
     <string name="warp_servers">WARP servers</string>

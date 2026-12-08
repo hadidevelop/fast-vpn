@@ -46,6 +46,9 @@
     <string name="servers">سرورها</string>
     <string name="moz_recommended">پیشنهادی موزیلا</string>
     <string name="moz_fastest">سریع‌ترین مکان</string>
+    <string name="moz_fastest_choice">⚡ سریع‌ترین</string>
+    <string name="fastest_hint">پیش از هر اتصال همه‌ی مکان‌ها آزمایش و سریع‌ترین انتخاب می‌شود</string>
+    <string name="status_finding_fastest">در حال یافتن سریع‌ترین…</string>
     <string name="mozilla_servers">سرورهای موزیلا</string>
     <string name="warp_fastest">سریع‌ترین سرور WARP</string>
     <string name="warp_servers">سرورهای WARP</string>

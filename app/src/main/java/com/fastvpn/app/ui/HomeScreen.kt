@@ -87,12 +87,13 @@ fun HomeScreen(
     val autoStep by remember { derivedStateOf { coreState.value?.step.orEmpty() } }
     val warpPlus by remember { derivedStateOf { coreState.value?.warpPlus == true } }
     val avail by vm.modesState.available.collectAsStateWithLifecycle()
+    val finding by vm.finding.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshModes() }
 
     var modesOpen by rememberSaveable { mutableStateOf(false) }
 
     val firefox = settings.mode == ConnectionMode.FIREFOX
-    val phase = when (vpn.status) {
+    val phase = if (finding) ButtonPhase.BUSY else when (vpn.status) {
         Status.CONNECTED -> ButtonPhase.ON
         Status.DISCONNECTED -> if (vpn.errorRes != 0) ButtonPhase.ERROR else ButtonPhase.OFF
         else -> ButtonPhase.BUSY
@@ -157,11 +158,11 @@ fun HomeScreen(
             Spacer(Modifier.height(20.dp))
             ConnectButton(
                 phase = phase,
-                label = stringResource(if (vpn.status == Status.DISCONNECTED) R.string.btn_connect else R.string.btn_disconnect),
+                label = stringResource(if (vpn.status == Status.DISCONNECTED && !finding) R.string.btn_connect else R.string.btn_disconnect),
                 onClick = onToggle,
                 size = 260.dp,
             )
-            StatusLine(vpn)
+            StatusLine(vpn, finding)
             Spacer(Modifier.height(22.dp))
 
             AnimatedVisibility(vpn.errorRes != 0, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -204,6 +205,7 @@ fun HomeScreen(
                 settings.mode == ConnectionMode.SSH -> "warp" to settings.sshHost.ifEmpty { stringResource(R.string.not_set_up) }
                 settings.mode == ConnectionMode.MASQUE -> "warp" to stringResource(R.string.mode_masque) + " · " + settings.masqueSni
                 !firefox -> "warp" to (settings.warpEndpoint.ifEmpty { stringResource(R.string.warp_fastest) })
+                settings.mozFastest -> "" to stringResource(if (finding) R.string.status_finding_fastest else R.string.moz_fastest_choice)
                 settings.mozLocation.isEmpty() -> "" to stringResource(R.string.moz_recommended)
                 else -> {
                     val loc = locations.firstOrNull { it.code.equals(settings.mozLocation, ignoreCase = true) }
@@ -221,6 +223,7 @@ fun HomeScreen(
                     AnimatedContent(code, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "flag") { c ->
                         when {
                             !firefox -> Sym(Ic.bolt, tint = MaterialTheme.colorScheme.primary, size = 32.dp)
+                            c.isEmpty() && settings.mozFastest -> Sym(Ic.bolt, tint = Brand.Amber, size = 32.dp)
                             c.isEmpty() -> Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = 32.dp)
                             else -> Flag(c, size = 32.dp)
                         }
@@ -295,8 +298,8 @@ fun HomeScreen(
 }
 
 @Composable
-private fun StatusLine(vpn: UiState) {
-    val text = when (vpn.status) {
+private fun StatusLine(vpn: UiState, finding: Boolean) {
+    val text = if (finding) stringResource(R.string.status_finding_fastest) else when (vpn.status) {
         Status.DISCONNECTED -> stringResource(R.string.status_tap_to_connect)
         Status.STARTING -> stringResource(R.string.status_starting_engine)
         Status.CONNECTING -> stringResource(R.string.status_connecting)

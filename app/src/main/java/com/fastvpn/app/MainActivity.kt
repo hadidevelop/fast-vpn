@@ -117,6 +117,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val accountsLoaded by vm.accountsLoaded.collectAsStateWithLifecycle()
     val signIn by vm.signIn.collectAsStateWithLifecycle()
+    val finding by vm.finding.collectAsStateWithLifecycle()
 
     var screen by rememberSaveable { mutableStateOf(if (settings.onboarded) Screen.HOME else Screen.ONBOARDING) }
     var browserEmail by rememberSaveable { mutableStateOf("") }
@@ -243,7 +244,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
                 vm = vm,
                 onToggle = {
                     when (vpn.status) {
-                        Status.DISCONNECTED -> connect()
+                        Status.DISCONNECTED -> if (finding) vm.cancelFinding() else connect()
                         Status.DISCONNECTING -> Unit
                         else -> vm.disconnect()
                     }

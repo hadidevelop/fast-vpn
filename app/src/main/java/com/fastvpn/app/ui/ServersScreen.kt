@@ -123,6 +123,8 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
     val loaded by vm.accountsLoaded.collectAsStateWithLifecycle()
     val pinging by vm.pinging.collectAsStateWithLifecycle()
     val testing by vm.testing.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val fastest = settings.mozFastest
     var query by rememberSaveable { mutableStateOf("") }
     val appear = rememberAppearState()
 
@@ -167,16 +169,18 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
                 ),
             )
             Spacer(Modifier.height(12.dp))
-            ServerRow(
-                lead = { Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = 30.dp) },
-                title = stringResource(R.string.moz_recommended), ping = 0, selected = selected.isEmpty(),
-            ) { vm.pickLocation("", "") }
+            // Pinned first: Fastest, a choice of its own that is measured
+            // again on every connect.
             ServerRow(
                 lead = { Sym(Ic.bolt, tint = Brand.Amber, size = 30.dp) },
-                title = stringResource(R.string.moz_fastest),
-                subtitle = stringResource(if (pinging) R.string.testing else R.string.test_ping),
-                ping = 0, selected = false,
-            ) { vm.pingLocations(pick = true) }
+                title = stringResource(R.string.moz_fastest_choice),
+                subtitle = stringResource(if (pinging) R.string.testing else R.string.fastest_hint),
+                ping = 0, selected = fastest,
+            ) { vm.selectFastest() }
+            ServerRow(
+                lead = { Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = 30.dp) },
+                title = stringResource(R.string.moz_recommended), ping = 0, selected = !fastest && selected.isEmpty(),
+            ) { vm.pickLocation("", "") }
             Spacer(Modifier.height(8.dp))
         }
         itemsIndexed(shown, key = { _, it -> it.code }) { i, loc ->
@@ -185,7 +189,7 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
                     lead = { Flag(loc.code, size = 30.dp) },
                     title = Countries.label(context, loc.code, loc.city, loc.name),
                     ping = loc.ping,
-                    selected = selected.equals(loc.code, ignoreCase = true),
+                    selected = !fastest && selected.equals(loc.code, ignoreCase = true),
                     testing = pinging && loc.code.uppercase() in testing,
                 ) { vm.pickLocation(loc.code, loc.name) }
             }

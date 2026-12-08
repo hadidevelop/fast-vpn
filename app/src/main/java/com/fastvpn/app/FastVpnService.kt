@@ -158,6 +158,11 @@ class FastVpnService : VpnService() {
                 return
             }
             runCatching { EngineCore.stopVpn() }
+            // "Fastest": reconnects keep the location found at connect; only
+            // when the connection to it failed is the fastest looked for again.
+            if (mode == ConnectionMode.FIREFOX && s.mozFastest) {
+                runCatching { if (Fastest.repick()) Log.i(TAG, "fastest: moved to another location after a failure") }
+            }
             // With the kill switch the TUN stays and nothing leaves outside
             // the tunnel while it is down.
             if (!s.killSwitch) closeTun()

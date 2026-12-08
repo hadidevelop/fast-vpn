@@ -50,6 +50,9 @@ data class SettingsSnapshot(
     val splitApps: Set<String> = emptySet(),
     val mozLocation: String = "",
     val mozLocationName: String = "",
+    // "Fastest": every connect from the app first measures the locations
+    // and takes the fastest; mozLocation is then the one last used.
+    val mozFastest: Boolean = false,
     val warpEndpoint: String = "",
     val masqueSni: String = Config.MASQUE_SNI,
     val masqueTransport: MasqueTransport = MasqueTransport.AUTO,
@@ -119,6 +122,7 @@ object AppSettings {
         splitApps = prefs.getStringSet("split_apps", emptySet()).orEmpty().toSet(),
         mozLocation = prefs.getString("moz_location", "").orEmpty(),
         mozLocationName = prefs.getString("moz_location_name", "").orEmpty(),
+        mozFastest = prefs.getBoolean("moz_fastest", false),
         warpEndpoint = prefs.getString("warp_endpoint", "").orEmpty(),
         masqueSni = prefs.getString("masque_sni", null)?.takeIf { it.isNotBlank() } ?: Config.MASQUE_SNI,
         masqueTransport = enumOf("masque_transport", MasqueTransport.AUTO),
@@ -193,6 +197,8 @@ object AppSettings {
         putString("moz_location", code)
         putString("moz_location_name", name)
     }
+
+    fun setMozFastest(on: Boolean) = edit { putBoolean("moz_fastest", on) }
 
     fun setTor(transport: TorTransport, bridges: String, overMasque: Boolean) = edit {
         putString("tor_transport", transport.name)

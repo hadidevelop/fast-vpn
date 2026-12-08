@@ -12,7 +12,7 @@ import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.CoreStatus
 import com.fastvpn.app.EngineCore
 import com.fastvpn.app.EngineErrors
-import com.fastvpn.app.EngineException
+import com.fastvpn.app.Fastest
 import com.fastvpn.app.MasqueTransport
 import com.fastvpn.app.MozAccount
 import com.fastvpn.app.MozLocation
@@ -27,6 +27,7 @@ import com.fastvpn.app.VpnControl
 import com.fastvpn.app.VpnState
 import com.fastvpn.app.WarpEndpoint
 import com.fastvpn.app.WarpInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -216,14 +217,70 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun disconnect() = VpnControl.disconnect(app)
 
-    // After the user allowed the VPN.
+    // After the user allowed the VPN. With "Fastest" chosen in Firefox mode,
+    // every connect first measures the locations and takes the fastest.
     fun connect() {
+        val s = settings.value
+        if (s.mode == ConnectionMode.FIREFOX && s.mozFastest) {
+            findFastestThenConnect()
+            return
+        }
+        startVpn()
+    }
+
+    private fun startVpn() {
         if (!VpnControl.connect(app)) VpnState.disconnected(R.string.err_vpn_permission)
+    }
+
+    private val _finding = MutableStateFlow(false)
+
+    // The fastest location is being looked for before connecting.
+    val finding: StateFlow<Boolean> = _finding
+    private var findJob: Job? = null
+
+    private fun findFastestThenConnect() {
+        if (findJob?.isActive == true) return
+        VpnState.clearError()
+        findJob = viewModelScope.launch {
+            _finding.value = true
+            try {
+                val best = try {
+                    EngineCore.ensureStarted(app)
+                    Fastest.best(measureLocations())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (best != null) {
+                    runCatching { Fastest.use(best) }
+                } else {
+                    // None answered: the location used last.
+                    say(R.string.ping_failed)
+                    runCatching { EngineCore.setLocation(settings.value.mozLocation) }
+                }
+            } finally {
+                _finding.value = false
+            }
+            startVpn()
+        }
+    }
+
+    // A second tap while looking stops it.
+    fun cancelFinding() {
+        findJob?.cancel()
+        findJob = null
     }
 
     // Locations
 
+    // The user chose a location: Fastest is off from now on.
     fun pickLocation(code: String, name: String) {
+        AppSettings.setMozFastest(false)
+        applyLocation(code, name)
+    }
+
+    private fun applyLocation(code: String, name: String) {
         AppSettings.setMozLocation(code, name)
         viewModelScope.launch {
             try {
@@ -235,43 +292,57 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // Measures every location's real delay; with pick, takes the fastest.
-    // Results come in one by one (the core's streamed answer), so the list
-    // updates as each server answers.
+    // The user chose "Fastest": kept as the choice; while connected in
+    // Firefox mode the fastest is looked for and used at once.
+    fun selectFastest() {
+        AppSettings.setMozFastest(true)
+        if (vpn.value.status == Status.CONNECTED && vpn.value.mode == ConnectionMode.FIREFOX) pingLocations(pick = true)
+    }
+
+    // Runs the streamed test, the list updating as each server answers;
+    // returns the list with the new figures. A test already running is
+    // waited for instead of starting another.
+    private suspend fun measureLocations(): List<MozLocation> {
+        if (_pinging.value) {
+            _pinging.first { !it }
+            return _locations.value
+        }
+        _pinging.value = true
+        try {
+            Fastest.measure { ev ->
+                when (ev) {
+                    is PingEvent.Start -> _testing.value = ev.codes.map { it.uppercase() }.toSet()
+                    is PingEvent.Location -> {
+                        mergeLocation(ev.location)
+                        _testing.update { it - ev.location.code.uppercase() }
+                    }
+                    is PingEvent.Result -> _testing.value = emptySet()
+                }
+            }
+            // The full list (names, the recommended one) with the new figures.
+            runCatching { EngineCore.locations() }.onSuccess { if (it.isNotEmpty()) _locations.value = it }
+            return _locations.value
+        } finally {
+            _testing.value = emptySet()
+            _pinging.value = false
+        }
+    }
+
+    // Measures every location's real delay; with pick, takes the fastest
+    // (keeping the Fastest choice as it is).
     fun pingLocations(pick: Boolean = false) {
         if (_pinging.value) return
         viewModelScope.launch {
-            _pinging.value = true
             try {
-                try {
-                    EngineCore.pingLocationsStream { ev ->
-                        when (ev) {
-                            is PingEvent.Start -> _testing.value = ev.codes.map { it.uppercase() }.toSet()
-                            is PingEvent.Location -> {
-                                mergeLocation(ev.location)
-                                _testing.update { it - ev.location.code.uppercase() }
-                            }
-                            is PingEvent.Result -> _testing.value = emptySet()
-                        }
-                    }
-                } catch (e: EngineException) {
-                    // An HTTP error before the test began: try the plain call
-                    // (it reports the same refusal, as before, if there is one).
-                    if (e.httpCode <= 0) throw e
-                    _testing.value = emptySet()
-                    EngineCore.pingLocations()
-                }
-                // The full list (names, the recommended one) with the new figures.
-                runCatching { EngineCore.locations() }.onSuccess { if (it.isNotEmpty()) _locations.value = it }
+                val list = measureLocations()
                 if (pick) {
-                    val best = _locations.value.filter { it.ping > 0 }.minByOrNull { it.ping }
-                    if (best != null) pickLocation(best.code, best.name) else say(R.string.ping_failed)
+                    val best = Fastest.best(list)
+                    if (best != null) applyLocation(best.code, best.name) else say(R.string.ping_failed)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 sayError(e)
-            } finally {
-                _testing.value = emptySet()
-                _pinging.value = false
             }
         }
     }
