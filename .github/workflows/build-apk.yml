@@ -65,9 +65,18 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "platforms;android-37.2" "build-tools;36.0.0" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
 
+      - name: Pin Go on PATH
+        run: |
+          # The image ships an older go that can end up ahead of setup-go on PATH.
+          gobin="$(dirname "$(command -v go)")"
+          [ -x "$RUNNER_TOOL_CACHE/go/${GO_VERSION}/x64/bin/go" ] && gobin="$RUNNER_TOOL_CACHE/go/${GO_VERSION}/x64/bin"
+          echo "$gobin" >> "$GITHUB_PATH"
+          "$gobin/go" version
+
       - name: Version
         run: |
           go version
+          [ "$(go env GOVERSION)" = "go${GO_VERSION}" ] || { echo "::error::wrong go on PATH: $(command -v go)"; exit 1; }
           VERSION_NAME=$(sed -n 's/^val appVersionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
           [ -n "$VERSION_NAME" ] || { echo "::error::no appVersionName in app/build.gradle.kts"; exit 1; }
           if [[ "$GITHUB_REF" == refs/tags/v* ]] && [ "${GITHUB_REF_NAME#v}" != "$VERSION_NAME" ]; then
