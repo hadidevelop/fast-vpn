@@ -12,12 +12,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fastvpn.app.R
@@ -127,20 +125,38 @@ private fun typography(): Typography {
     )
 }
 
+// AMOLED: the dark theme on pure black, which OLED screens leave unlit.
+private val AmoledScheme = DarkScheme.copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF07070D),
+    surfaceContainer = Color(0xFF0C0B16),
+    surfaceContainerHigh = Color(0xFF13121F),
+    surfaceVariant = Color(0xFF15142A),
+)
+
 @Composable
-fun FastTheme(mode: ThemeMode, content: @Composable () -> Unit) {
+fun FastTheme(mode: ThemeMode, amoled: Boolean = false, content: @Composable () -> Unit) {
     val dark = when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val extra = if (dark) {
+    val black = dark && amoled
+    val extra = if (black) {
+        Extra(Color.Black, Color.Black, Color(0x0FFFFFFF), Color(0x1AFFFFFF), Color(0xFF2E2C52), Color(0xFF1A1838), Color(0xFF9C9AC4), true)
+    } else if (dark) {
         Extra(Brand.Night, Color(0xFF1A1446), Color(0x12FFFFFF), Color(0x1CFFFFFF), Color(0xFF3D3A6B), Color(0xFF22204A), Color(0xFF9C9AC4), true)
     } else {
         Extra(Color(0xFFF7F6FF), Color(0xFFE6E1FF), Color(0xFFFFFFFF), Color(0x14000000), Color(0xFFB9B5DA), Color(0xFF8E89BE), Color(0xFF6E6A93), false)
     }
     MaterialTheme(
-        colorScheme = if (dark) DarkScheme else LightScheme,
+        colorScheme = when {
+            black -> AmoledScheme
+            dark -> DarkScheme
+            else -> LightScheme
+        },
         typography = typography(),
         shapes = Shapes(
             small = RoundedCornerShape(12.dp),
@@ -149,10 +165,6 @@ fun FastTheme(mode: ThemeMode, content: @Composable () -> Unit) {
             extraLarge = RoundedCornerShape(32.dp),
         ),
     ) {
-        CompositionLocalProvider(
-            LocalLayoutDirection provides LayoutDirection.Rtl,
-            LocalExtra provides extra,
-            content = content,
-        )
+        CompositionLocalProvider(LocalExtra provides extra, content = content)
     }
 }

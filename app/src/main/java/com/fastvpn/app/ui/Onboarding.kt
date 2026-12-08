@@ -1,6 +1,9 @@
 package com.fastvpn.app.ui
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -47,7 +50,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.R
 import kotlinx.coroutines.launch
@@ -88,8 +90,8 @@ fun OnboardingScreen(engineAvailable: Boolean, onDone: (ConnectionMode) -> Unit)
             ) {
                 when (page) {
                     0 -> Hero { Image(painterResource(R.drawable.logo), null, Modifier.size(150.dp)) }
-                    1 -> Hero { Text("⚡ 🦊", fontSize = 64.sp) }
-                    else -> Hero { Text("🔐", fontSize = 76.sp) }
+                    1 -> Hero { Sym(Ic.bolt, tint = Brand.Amber, size = 96.dp) }
+                    else -> Hero { Sym(Ic.shieldLock, tint = MaterialTheme.colorScheme.primary, size = 104.dp) }
                 }
                 Spacer(Modifier.height(28.dp))
                 Text(
@@ -105,16 +107,16 @@ fun OnboardingScreen(engineAvailable: Boolean, onDone: (ConnectionMode) -> Unit)
                 )
                 if (page == 2) {
                     Spacer(Modifier.height(28.dp))
-                    ChoiceButton("🦊", stringResource(R.string.ob_choose_mozilla), true, engineAvailable) { onDone(ConnectionMode.MOZILLA) }
+                    ChoiceButton(Ic.account, stringResource(R.string.ob_choose_mozilla), true, engineAvailable) { onDone(ConnectionMode.FIREFOX) }
                     Spacer(Modifier.height(12.dp))
-                    ChoiceButton("⚡", stringResource(R.string.ob_choose_vless), false, true) { onDone(ConnectionMode.VLESS) }
+                    ChoiceButton(Ic.bolt, stringResource(R.string.ob_choose_warp), false, true) { onDone(ConnectionMode.WARP) }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             repeat(3) { i ->
                 val selected = pager.currentPage == i
-                val w by animateDpAsState(if (selected) 28.dp else 8.dp, tween(350), label = "dot")
+                val w by animateDpAsState(if (selected) 28.dp else 8.dp, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow), label = "dot")
                 val c by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else extra.off, tween(350), label = "dotc")
                 Box(Modifier.height(8.dp).width(w).clip(CircleShape).background(c))
             }
@@ -145,7 +147,7 @@ private fun Hero(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun ChoiceButton(emoji: String, text: String, primary: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun ChoiceButton(@DrawableRes icon: Int, text: String, primary: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val extra = LocalExtra.current
     Row(
         Modifier
@@ -161,7 +163,7 @@ private fun ChoiceButton(emoji: String, text: String, primary: Boolean, enabled:
             .padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(emoji, fontSize = 26.sp)
+        Sym(icon, tint = if (primary) Color.White else MaterialTheme.colorScheme.primary, size = 26.dp)
         Spacer(Modifier.width(14.dp))
         Text(
             text, style = MaterialTheme.typography.titleMedium,

@@ -39,13 +39,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +67,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -100,6 +96,7 @@ fun SignInScreen(
     val context = LocalContext.current
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxSize()
@@ -110,7 +107,7 @@ fun SignInScreen(
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
     ) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
+        IconButton(onClick = onBack) { Sym(Ic.back, description = stringResource(R.string.back)) }
         Spacer(Modifier.height(8.dp))
         Box(
             Modifier
@@ -118,7 +115,7 @@ fun SignInScreen(
                 .clip(RoundedCornerShape(22.dp))
                 .background(Brush.linearGradient(listOf(androidx.compose.ui.graphics.Color(0xFFFF9500), Brand.Violet))),
             contentAlignment = Alignment.Center,
-        ) { Text("🦊", fontSize = 38.sp) }
+        ) { Sym(Ic.account, tint = androidx.compose.ui.graphics.Color.White, size = 40.dp) }
         Spacer(Modifier.height(16.dp))
         Text(stringResource(R.string.si_title), style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(6.dp))
@@ -140,7 +137,13 @@ fun SignInScreen(
                             OutlinedTextField(
                                 email, { email = it }, Modifier.fillMaxWidth(),
                                 label = { Text(stringResource(R.string.si_email)) },
-                                leadingIcon = { Icon(Icons.Filled.Email, null) },
+                                leadingIcon = { Sym(Ic.mail, size = 20.dp) },
+                                isError = email.isNotBlank() && !emailOk(email),
+                                supportingText = if (email.isNotBlank() && !emailOk(email)) {
+                                    { Text(stringResource(R.string.si_email_invalid)) }
+                                } else {
+                                    null
+                                },
                                 singleLine = true, shape = RoundedCornerShape(16.dp),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             )
@@ -148,9 +151,17 @@ fun SignInScreen(
                             OutlinedTextField(
                                 password, { password = it }, Modifier.fillMaxWidth(),
                                 label = { Text(stringResource(R.string.si_password)) },
-                                leadingIcon = { Icon(Icons.Filled.Lock, null) },
+                                leadingIcon = { Sym(Ic.lock, size = 20.dp) },
+                                trailingIcon = {
+                                    IconButton(onClick = { showPassword = !showPassword }) {
+                                        Sym(
+                                            if (showPassword) Ic.hidden else Ic.visible, size = 20.dp,
+                                            description = stringResource(if (showPassword) R.string.si_hide_password else R.string.si_show_password),
+                                        )
+                                    }
+                                },
                                 singleLine = true, shape = RoundedCornerShape(16.dp),
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             )
                         }
@@ -158,7 +169,7 @@ fun SignInScreen(
                     Spacer(Modifier.height(18.dp))
                     Button(
                         onClick = { onSubmit(email, password) },
-                        enabled = email.contains('@') && password.length >= 8,
+                        enabled = emailOk(email) && password.length >= 8,
                         modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(18.dp),
                     ) { Text(stringResource(R.string.sign_in), fontWeight = FontWeight.Bold) }
                     Spacer(Modifier.height(10.dp))
@@ -190,8 +201,8 @@ fun SignInScreen(
                     Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         val pop = remember { Animatable(0.3f) }
                         LaunchedEffect(Unit) { pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessLow)) }
-                        Text(
-                            "✅", fontSize = 72.sp,
+                        Sym(
+                            Ic.checkCircle, tint = MaterialTheme.colorScheme.tertiary, size = 84.dp,
                             modifier = Modifier.graphicsLayer {
                                 scaleX = pop.value
                                 scaleY = pop.value
@@ -332,7 +343,7 @@ fun BrowserSignInScreen(
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
+            IconButton(onClick = onBack) { Sym(Ic.back, description = stringResource(R.string.back)) }
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.si_browser_title), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(R.string.si_browser_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
@@ -340,49 +351,52 @@ fun BrowserSignInScreen(
             Spacer(Modifier.width(8.dp))
         }
         if (loading || state is SignInUi.Working) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (!ready) return@Column
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            onRelease = { web ->
-                runCatching {
-                    web.stopLoading()
-                    web.removeJavascriptInterface("FastFxa")
-                    web.destroy()
-                }
-            },
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.userAgentString = FIREFOX_UA
-                    val channel = FxaChannel(this) { e, t -> scope.launch { onSession(e.ifBlank { email }, t) } }
-                    addJavascriptInterface(channel, "FastFxa")
-                    webViewClient = object : WebViewClient() {
-                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
-                            // Without this the whole app is killed with the renderer.
-                            (view.parent as? ViewGroup)?.removeView(view)
-                            view.destroy()
-                            onBack()
-                            return true
-                        }
-
-                        override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                            view.evaluateJavascript(HOOK_JS, null)
-                        }
-
-                        override fun onPageFinished(view: WebView, url: String?) {
-                            view.evaluateJavascript(HOOK_JS, null)
-                            loading = false
-                        }
+        if (ready) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                onRelease = { web ->
+                    runCatching {
+                        web.stopLoading()
+                        web.removeJavascriptInterface("FastFxa")
+                        web.destroy()
                     }
-                    val q = "context=fx_desktop_v3&service=sync&action=email" +
-                        if (email.isNotBlank()) "&email=" + Uri.encode(email.trim()) else ""
-                    loadUrl("https://accounts.firefox.com/?$q")
-                }
-            },
-        )
+                },
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.userAgentString = FIREFOX_UA
+                        val channel = FxaChannel(this) { e, t -> scope.launch { onSession(e.ifBlank { email }, t) } }
+                        addJavascriptInterface(channel, "FastFxa")
+                        webViewClient = object : WebViewClient() {
+                            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
+                                // Without this the whole app is killed with the renderer.
+                                (view.parent as? ViewGroup)?.removeView(view)
+                                view.destroy()
+                                onBack()
+                                return true
+                            }
+
+                            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                view.evaluateJavascript(HOOK_JS, null)
+                            }
+
+                            override fun onPageFinished(view: WebView, url: String?) {
+                                view.evaluateJavascript(HOOK_JS, null)
+                                loading = false
+                            }
+                        }
+                        val q = "context=fx_desktop_v3&service=sync&action=email" +
+                            if (email.isNotBlank()) "&email=" + Uri.encode(email.trim()) else ""
+                        loadUrl("https://accounts.firefox.com/?$q")
+                    }
+                },
+            )
+        }
     }
 }
+
+private fun emailOk(e: String) = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(e.trim())
 
 private const val FIREFOX_UA = "Mozilla/5.0 (Android 14; Mobile; rv:145.0) Gecko/145.0 Firefox/145.0"
 

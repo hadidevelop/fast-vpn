@@ -1,0 +1,225 @@
+package com.fastvpn.app.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fastvpn.app.ConnectionMode
+import com.fastvpn.app.MozLocation
+import com.fastvpn.app.R
+
+@Composable
+fun ServersScreen(vm: MainViewModel, onBack: () -> Unit, onSignIn: () -> Unit) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val extra = LocalExtra.current
+    val firefox = settings.mode == ConnectionMode.FIREFOX
+    val busy by (if (firefox) vm.pinging else vm.scanning).collectAsStateWithLifecycle()
+
+    LaunchedEffect(firefox) { if (firefox) vm.refreshMozilla() else vm.refreshWarp() }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(extra.bgTop, extra.bgBottom)))
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Sym(Ic.back, description = stringResource(R.string.back)) }
+            Text(
+                stringResource(if (firefox) R.string.choose_location else R.string.warp_servers),
+                style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
+            )
+            if (busy) {
+                CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), strokeWidth = 2.dp)
+            } else {
+                IconButton(onClick = { if (firefox) vm.pingLocations() else vm.scanWarp() }) {
+                    Sym(Ic.refresh, description = stringResource(if (firefox) R.string.test_ping else R.string.warp_scan))
+                }
+            }
+        }
+        AnimatedVisibility(busy, enter = fadeIn(), exit = fadeOut()) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (firefox) MozillaList(vm, settings.mozLocation, onSignIn) else WarpList(vm, settings.warpEndpoint)
+    }
+}
+
+@Composable
+private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Unit) {
+    val context = LocalContext.current
+    val locations by vm.locations.collectAsStateWithLifecycle()
+    val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val loaded by vm.accountsLoaded.collectAsStateWithLifecycle()
+    val pinging by vm.pinging.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf("") }
+
+    if (loaded && accounts.isEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.sign_in_needed_body), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = onSignIn) { Text(stringResource(R.string.sign_in)) }
+        }
+        return
+    }
+
+    // Measured ones first, fastest on top.
+    val sorted = locations.sortedWith(compareBy<MozLocation>({ if (it.ping > 0) 0 else 1 }, { if (it.ping > 0) it.ping else 0L }))
+    val shown = if (query.isBlank()) sorted else sorted.filter {
+        val q = query.trim()
+        it.name.contains(q, true) || it.city.contains(q, true) || it.code.equals(q, true) ||
+            Countries.name(context, it.code, it.name).contains(q, true)
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
+        item {
+            OutlinedTextField(
+                query, { query = it }, Modifier.fillMaxWidth(),
+                placeholder = { Text(stringResource(R.string.search)) },
+                leadingIcon = { Sym(Ic.search, size = 20.dp) },
+                singleLine = true, shape = RoundedCornerShape(16.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            )
+            Spacer(Modifier.height(12.dp))
+            ServerRow(
+                lead = { Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = 30.dp) },
+                title = stringResource(R.string.moz_recommended), ping = 0, selected = selected.isEmpty(),
+            ) { vm.pickLocation("", "") }
+            ServerRow(
+                lead = { Sym(Ic.bolt, tint = Brand.Amber, size = 30.dp) },
+                title = stringResource(R.string.moz_fastest),
+                subtitle = stringResource(if (pinging) R.string.testing else R.string.test_ping),
+                ping = 0, selected = false,
+            ) { vm.pingLocations(pick = true) }
+            Spacer(Modifier.height(8.dp))
+        }
+        items(shown, key = { it.code }) { loc ->
+            ServerRow(
+                lead = { Flag(loc.code, size = 30.dp) },
+                title = Countries.label(context, loc.code, loc.city, loc.name),
+                ping = loc.ping,
+                selected = selected.equals(loc.code, ignoreCase = true),
+            ) { vm.pickLocation(loc.code, loc.name) }
+        }
+    }
+}
+
+@Composable
+private fun WarpList(vm: MainViewModel, selected: String) {
+    val endpoints by vm.warpEndpoints.collectAsStateWithLifecycle()
+    val scanning by vm.scanning.collectAsStateWithLifecycle()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
+        item {
+            Text(stringResource(R.string.warp_scan_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+            Spacer(Modifier.height(12.dp))
+            ServerRow(
+                lead = { Sym(Ic.bolt, tint = Brand.Amber, size = 30.dp) },
+                title = stringResource(R.string.warp_fastest),
+                ping = 0, selected = selected.isEmpty(),
+            ) { vm.pickWarpEndpoint("") }
+            if (endpoints.isEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { vm.scanWarp() }, enabled = !scanning, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(if (scanning) R.string.testing else R.string.warp_scan))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        items(endpoints) { ep ->
+            ServerRow(
+                lead = { Sym(Ic.servers, tint = MaterialTheme.colorScheme.secondary, size = 26.dp) },
+                title = ep.endpoint, ping = ep.ping, selected = selected == ep.endpoint, ltr = true,
+            ) { vm.pickWarpEndpoint(ep.endpoint) }
+        }
+    }
+}
+
+@Composable
+private fun ServerRow(
+    lead: @Composable () -> Unit,
+    title: String,
+    ping: Long,
+    selected: Boolean,
+    subtitle: String? = null,
+    ltr: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+        spring(stiffness = Spring.StiffnessMediumLow), label = "rowBg",
+    )
+    val scale by animateFloatAsState(if (selected) 1f else 0.985f, springSoft, label = "rowScale")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(18.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { lead() }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (ltr) "\u2066$title\u2069" else title,
+                style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrEmpty()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+            }
+        }
+        PingText(ping)
+        if (selected) {
+            Spacer(Modifier.width(8.dp))
+            Sym(Ic.checkCircle, tint = MaterialTheme.colorScheme.primary, size = 22.dp)
+        } else {
+            Spacer(Modifier.width(30.dp).background(Color.Transparent))
+        }
+    }
+}

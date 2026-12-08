@@ -2,33 +2,32 @@ package com.fastvpn.app.ui
 
 import android.app.Application
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fastvpn.app.AppSettings
+import com.fastvpn.app.ConnectionMode
+import com.fastvpn.app.CoreStatus
 import com.fastvpn.app.EngineCore
 import com.fastvpn.app.EngineErrors
-import com.fastvpn.app.ConnectionMode
-import com.fastvpn.app.CoreBridge
-import com.fastvpn.app.FastVpnService
 import com.fastvpn.app.MozAccount
 import com.fastvpn.app.MozLocation
+import com.fastvpn.app.NetUtil
 import com.fastvpn.app.R
-import com.fastvpn.app.ServerList
-import com.fastvpn.app.ServerMemory
+import com.fastvpn.app.ShareState
 import com.fastvpn.app.SignInStep
+import com.fastvpn.app.SplitMode
 import com.fastvpn.app.Status
-import com.fastvpn.app.Subscription
+import com.fastvpn.app.VpnControl
 import com.fastvpn.app.VpnState
-import com.fastvpn.app.Config
+import com.fastvpn.app.WarpEndpoint
+import com.fastvpn.app.WarpInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,10 +35,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface SignInUi {
     data object Idle : SignInUi
@@ -49,22 +45,45 @@ sealed interface SignInUi {
     data class Failed(val messageRes: Int, val detail: String) : SignInUi
 }
 
+data class AppEntry(val pkg: String, val label: String, val system: Boolean)
+
 class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val settings = AppSettings.state
     val vpn = VpnState.state
-    val servers = ServerList.items
 
     private val _accounts = MutableStateFlow<List<MozAccount>>(emptyList())
     val accounts: StateFlow<List<MozAccount>> = _accounts
+    private val _accountsLoaded = MutableStateFlow(false)
+    val accountsLoaded: StateFlow<Boolean> = _accountsLoaded
     private val _locations = MutableStateFlow<List<MozLocation>>(emptyList())
     val locations: StateFlow<List<MozLocation>> = _locations
     private val _coreReady = MutableStateFlow(false)
     val coreReady: StateFlow<Boolean> = _coreReady
     private val _coreError = MutableStateFlow("")
     val coreError: StateFlow<String> = _coreError
-    private val _busy = MutableStateFlow(false)
+    private val _pinging = MutableStateFlow(false)
+    val pinging: StateFlow<Boolean> = _pinging
+    private val _warp = MutableStateFlow<WarpInfo?>(null)
+    val warp: StateFlow<WarpInfo?> = _warp
+    private val _warpEndpoints = MutableStateFlow<List<WarpEndpoint>>(emptyList())
+    val warpEndpoints: StateFlow<List<WarpEndpoint>> = _warpEndpoints
+    private val _scanning = MutableStateFlow(false)
+    val scanning: StateFlow<Boolean> = _scanning
+    private val _licenseBusy = MutableStateFlow(false)
+    val licenseBusy: StateFlow<Boolean> = _licenseBusy
+    private val _core = MutableStateFlow<CoreStatus?>(null)
+    val core: StateFlow<CoreStatus?> = _core
+    private val _shareBusy = MutableStateFlow(false)
+    val shareBusy: StateFlow<Boolean> = _shareBusy
+    private val _shareAddresses = MutableStateFlow<List<String>>(emptyList())
+    val shareAddresses: StateFlow<List<String>> = _shareAddresses
+    private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
+    val apps: StateFlow<List<AppEntry>> = _apps
+    private val _privateDnsStrict = MutableStateFlow(false)
+    val privateDnsStrict: StateFlow<Boolean> = _privateDnsStrict
+    private val _iranCoverage = MutableStateFlow(-1.0)
+    val iranCoverage: StateFlow<Double> = _iranCoverage
 
-    val busy: StateFlow<Boolean> = _busy
     private val _signIn = MutableStateFlow<SignInUi>(SignInUi.Idle)
     val signIn: StateFlow<SignInUi> = _signIn
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -74,23 +93,30 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private var holding = false
 
     init {
-        if (ServerList.items.value.isEmpty()) {
-            viewModelScope.launch(Dispatchers.IO) { ServerList.setServers(Subscription.loadCached(app)) }
+        startCore()
+        refreshSystem()
+        // Status for sharing and WARP+; cheap, it is on loopback.
+        viewModelScope.launch {
+            while (isActive) {
+                if (_coreReady.value) {
+                    runCatching { EngineCore.mobileStatus() }.onSuccess { _core.value = it }
+                }
+                delay(2_000)
+            }
         }
-        if (settings.value.mode == ConnectionMode.MOZILLA) startCore()
     }
 
     private fun say(res: Int, vararg args: Any) {
         _messages.tryEmit(app.getString(res, *args))
     }
 
-    fun setMode(m: ConnectionMode) {
-        if (vpn.value.status != Status.DISCONNECTED) {
-            say(R.string.mode_locked_while_on)
-            return
-        }
-        AppSettings.setMode(m)
-        if (m == ConnectionMode.MOZILLA) startCore()
+    private fun sayError(e: Throwable) {
+        _messages.tryEmit(e.message?.takeIf { it.isNotBlank() } ?: app.getString(R.string.err_generic))
+    }
+
+    fun refreshSystem() {
+        _privateDnsStrict.value = NetUtil.privateDnsStrict(app)
+        _shareAddresses.value = NetUtil.shareAddresses()
     }
 
     fun startCore() {
@@ -107,169 +133,232 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 _coreReady.value = true
                 _coreError.value = ""
                 refreshMozilla()
+                refreshWarp()
             } catch (e: Exception) {
                 _coreError.value = e.message.orEmpty()
             }
         }
     }
 
-    fun refreshMozilla() {
-        viewModelScope.launch {
-            runCatching { _accounts.value = EngineCore.accounts() }
-            runCatching { _locations.value = EngineCore.locations() }
-        }
-    }
-
     override fun onCleared() {
-        probes.cancel()
         if (holding) {
             holding = false
             CoroutineScope(Dispatchers.IO).launch { EngineCore.release(UI_HOLDER) }
         }
     }
 
-    fun startVpnService() {
-        val intent = Intent(app, FastVpnService::class.java).setAction(FastVpnService.ACTION_CONNECT)
-        VpnState.start(settings.value.mode)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(intent) else app.startService(intent)
-        } catch (e: Exception) {
-            VpnState.disconnected(R.string.err_generic, e.message.orEmpty())
+    fun refreshMozilla() {
+        viewModelScope.launch {
+            runCatching { EngineCore.accounts() }.onSuccess {
+                _accounts.value = it
+                _accountsLoaded.value = true
+            }
+            runCatching { EngineCore.locations() }.onSuccess { _locations.value = it }
         }
     }
 
-    fun disconnect() {
-        try {
-            app.startService(Intent(app, FastVpnService::class.java).setAction(FastVpnService.ACTION_DISCONNECT))
-        } catch (e: Exception) {
-            VpnState.disconnected()
+    fun refreshWarp() {
+        viewModelScope.launch {
+            runCatching { EngineCore.warp() }.onSuccess {
+                _warp.value = it
+                if (_warpEndpoints.value.isEmpty()) _warpEndpoints.value = it.endpoints
+            }
         }
     }
 
-    private fun switchIfConnected(mode: ConnectionMode) {
-        val s = vpn.value
-        if (s.mode == mode && (s.status == Status.CONNECTED || s.status == Status.CONNECTING)) {
-            runCatching { app.startService(Intent(app, FastVpnService::class.java).setAction(FastVpnService.ACTION_SWITCH)) }
+    fun setMode(m: ConnectionMode) {
+        if (m == settings.value.mode) return
+        if (vpn.value.status != Status.DISCONNECTED) {
+            say(R.string.mode_locked_while_on)
+            return
         }
+        AppSettings.setMode(m)
     }
 
     fun clearError() = VpnState.clearError()
 
-    fun pickVless(key: String) {
-        ServerMemory.setManual(app, key)
-        switchIfConnected(ConnectionMode.VLESS)
+    fun disconnect() = VpnControl.disconnect(app)
+
+    // After the user allowed the VPN.
+    fun connect() {
+        if (!VpnControl.connect(app)) VpnState.disconnected(R.string.err_vpn_permission)
     }
 
-    fun refreshSubscription() {
-        if (_busy.value) return
-        viewModelScope.launch {
-            _busy.value = true
-            try {
-                val list = withContext(Dispatchers.IO) { Subscription.loadServers(app) }
-                ServerList.setServers(list)
-                if (list.isEmpty()) say(R.string.err_no_servers) else say(R.string.servers_updated, list.size)
-            } finally {
-                _busy.value = false
-            }
-        }
-    }
-
-    private var testJob: Job? = null
-
-    // Native delay tests ignore cancellation, so they run outside the test job and only the wait is bounded.
-    private val probes = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    fun testVless() {
-        if (testJob?.isActive == true) return
-        testJob = viewModelScope.launch(Dispatchers.IO) {
-            _busy.value = true
-            try {
-                if (runCatching { CoreBridge.init(app) }.isFailure) {
-                    say(R.string.err_generic)
-                    return@launch
-                }
-                val sem = Semaphore(Config.MAX_PARALLEL_TESTS)
-                ServerList.items.value.map { item ->
-                    async {
-                        sem.withPermit {
-                            ServerList.setPing(item.server.key, ServerList.PING_TESTING)
-                            val d = probes.async { CoreBridge.measureServer(item.server) }
-                            val p = withTimeoutOrNull(Config.SERVER_TEST_TIMEOUT_MS) { d.await() } ?: -1L
-                            ServerList.setPing(item.server.key, if (p > 0) p else ServerList.PING_FAILED)
-                        }
-                    }
-                }.awaitAll()
-            } finally {
-                _busy.value = false
-            }
-        }
-    }
-
-    fun importLinks(text: String) {
-        val n = AppSettings.importLinks(text)
-        if (n > 0) {
-            say(R.string.imported_n, n)
-            viewModelScope.launch(Dispatchers.IO) { ServerList.setServers(Subscription.loadCached(app)) }
-        } else {
-            say(R.string.imported_none)
-        }
-    }
-
-    fun clearCustom() {
-        AppSettings.clearCustom()
-        viewModelScope.launch(Dispatchers.IO) { ServerList.setServers(Subscription.loadCached(app)) }
-    }
-
-    fun saveSubUrl(url: String) {
-        AppSettings.setSubUrl(url)
-        say(R.string.saved)
-        refreshSubscription()
-    }
+    // Locations
 
     fun pickLocation(code: String, name: String) {
         AppSettings.setMozLocation(code, name)
         viewModelScope.launch {
             try {
+                EngineCore.ensureStarted(app)
                 EngineCore.setLocation(code)
-                switchIfConnected(ConnectionMode.MOZILLA)
             } catch (e: Exception) {
-                _messages.tryEmit(e.message.orEmpty())
+                sayError(e)
             }
         }
     }
 
-    fun testLocations() {
-        if (_busy.value) return
-        if (vpn.value.status != Status.CONNECTED || vpn.value.mode != ConnectionMode.MOZILLA) {
-            say(R.string.ping_needs_connection)
+    // Measures every location's real delay; with pick, takes the fastest.
+    fun pingLocations(pick: Boolean = false) {
+        if (_pinging.value) return
+        viewModelScope.launch {
+            _pinging.value = true
+            try {
+                EngineCore.pingLocations()
+                val list = EngineCore.locations()
+                _locations.value = list
+                if (pick) {
+                    val best = list.filter { it.ping > 0 }.minByOrNull { it.ping }
+                    if (best != null) pickLocation(best.code, best.name) else say(R.string.ping_failed)
+                }
+            } catch (e: Exception) {
+                sayError(e)
+            } finally {
+                _pinging.value = false
+            }
+        }
+    }
+
+    // WARP
+
+    fun scanWarp(pick: Boolean = false) {
+        if (_scanning.value) return
+        viewModelScope.launch {
+            _scanning.value = true
+            try {
+                val list = EngineCore.warpScan()
+                _warpEndpoints.value = list
+                if (list.none { it.ping > 0 }) say(R.string.warp_no_answer)
+                else if (pick) pickWarpEndpoint("")
+            } catch (e: Exception) {
+                sayError(e)
+            } finally {
+                _scanning.value = false
+            }
+        }
+    }
+
+    fun pickWarpEndpoint(endpoint: String) {
+        AppSettings.setWarpEndpoint(endpoint)
+        viewModelScope.launch {
+            runCatching { EngineCore.warpEndpoint(endpoint) }.onFailure { sayError(it) }
+            if (vpn.value.mode == ConnectionMode.WARP) VpnControl.restartIfRunning(app)
+        }
+    }
+
+    fun applyWarpLicense(key: String) {
+        if (_licenseBusy.value) return
+        viewModelScope.launch {
+            _licenseBusy.value = true
+            try {
+                _warp.value = EngineCore.warpLicense(key.trim())
+                say(R.string.warp_license_applied)
+                if (vpn.value.mode == ConnectionMode.WARP) VpnControl.restartIfRunning(app)
+            } catch (e: Exception) {
+                sayError(e)
+            } finally {
+                _licenseBusy.value = false
+            }
+        }
+    }
+
+    // Settings that change the tunnel
+
+    fun setBypassIran(on: Boolean) {
+        AppSettings.setBypassIran(on)
+        viewModelScope.launch {
+            runCatching { EngineCore.setIranDirect(on) }
+            if (vpn.value.mode == ConnectionMode.WARP) VpnControl.restartIfRunning(app)
+        }
+    }
+
+    fun loadIranCoverage() {
+        if (Build.VERSION.SDK_INT >= 33 || _iranCoverage.value >= 0) return
+        viewModelScope.launch {
+            runCatching { EngineCore.iranRoutes() }.onSuccess { _iranCoverage.value = it.coverage }
+        }
+    }
+
+    fun setSplit(mode: SplitMode, apps: Set<String>) {
+        val s = settings.value
+        if (s.splitMode == mode && s.splitApps == apps) return
+        AppSettings.setSplitMode(mode)
+        AppSettings.setSplitApps(apps)
+        VpnControl.restartIfRunning(app)
+    }
+
+    fun loadApps() {
+        if (_apps.value.isNotEmpty()) return
+        viewModelScope.launch {
+            _apps.value = withContext(Dispatchers.IO) {
+                val pm = app.packageManager
+                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                @Suppress("DEPRECATION")
+                val found = pm.queryIntentActivities(launcher, PackageManager.MATCH_ALL)
+                found.mapNotNull { it.activityInfo?.applicationInfo }
+                    .distinctBy { it.packageName }
+                    .filter { it.packageName != app.packageName }
+                    .map {
+                        AppEntry(
+                            pkg = it.packageName,
+                            label = it.loadLabel(pm).toString(),
+                            system = (it.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                                (it.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0,
+                        )
+                    }
+                    .sortedBy { it.label.lowercase() }
+            }
+        }
+    }
+
+    // Sharing
+
+    fun setShare(on: Boolean, port: Int, user: String, pass: String) {
+        if (_shareBusy.value) return
+        AppSettings.setShare(port, user, pass)
+        refreshSystem()
+        val addresses = _shareAddresses.value
+        if (on && addresses.isEmpty()) {
+            say(R.string.sharing_no_wifi)
+            return
+        }
+        if (on && vpn.value.status != Status.CONNECTED) {
+            say(R.string.sharing_needs_vpn)
             return
         }
         viewModelScope.launch {
-            _busy.value = true
+            _shareBusy.value = true
             try {
-                _locations.value = EngineCore.pingLocations()
+                val st = EngineCore.setShare(on, addresses, port, user, pass)
+                _core.value = _core.value?.copy(share = st)
             } catch (e: Exception) {
-                _messages.tryEmit(e.message.orEmpty())
+                sayError(e)
             } finally {
-                _busy.value = false
+                _shareBusy.value = false
             }
         }
     }
 
+    val shareState: ShareState get() = _core.value?.share ?: ShareState()
+
+    // Accounts
+
     fun removeAccount(id: String) = viewModelScope.launch {
-        runCatching { EngineCore.removeAccount(id) }.onFailure { _messages.tryEmit(it.message.orEmpty()) }
+        runCatching { EngineCore.removeAccount(id) }.onFailure { sayError(it) }
         refreshMozilla()
     }
 
     fun refreshAccount(id: String) = viewModelScope.launch {
-        runCatching { EngineCore.refreshAccount(id) }.onFailure { _messages.tryEmit(it.message.orEmpty()) }
+        runCatching { EngineCore.refreshAccount(id) }.onFailure { sayError(it) }
         refreshMozilla()
     }
 
     fun activateAccount(id: String) = viewModelScope.launch {
-        runCatching { EngineCore.activateAccount(id) }.onFailure { _messages.tryEmit(it.message.orEmpty()) }
+        runCatching { EngineCore.activateAccount(id) }.onFailure { sayError(it) }
         refreshMozilla()
     }
+
+    // Sign-in
 
     private var signInId = ""
     private var follow: Job? = null
@@ -333,7 +422,6 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 } catch (e: Exception) {
                     continue
                 }
-
                 val cur = _signIn.value
                 if (cur is SignInUi.Step && cur.s.step == last.step && cur.s.error == last.error && cur.s.captcha == last.captcha) continue
                 show(last)

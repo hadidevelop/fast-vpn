@@ -1,274 +1,238 @@
 package com.fastvpn.app.ui
 
-import android.content.ClipboardManager
-import android.content.Context
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.fastvpn.app.BuildConfig
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fastvpn.app.AppSettings
+import com.fastvpn.app.ConnectionMode
+import com.fastvpn.app.Language
 import com.fastvpn.app.MozAccount
 import com.fastvpn.app.R
-import com.fastvpn.app.SettingsSnapshot
+import com.fastvpn.app.SplitMode
 import com.fastvpn.app.ThemeMode
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
-    settings: SettingsSnapshot,
-    accounts: List<MozAccount>,
-    engineAvailable: Boolean,
+    vm: MainViewModel,
     onBack: () -> Unit,
-    onTheme: (ThemeMode) -> Unit,
-    onSaveSub: (String) -> Unit,
-    onRefreshSub: () -> Unit,
-    onImport: (String) -> Unit,
-    onClearCustom: () -> Unit,
-    onBypass: (Boolean) -> Unit,
-    onFragment: (Boolean) -> Unit,
+    onLanguage: (Language) -> Unit,
     onAddAccount: () -> Unit,
-    onRemoveAccount: (String) -> Unit,
-    onRefreshAccount: (String) -> Unit,
-    onActivateAccount: (String) -> Unit,
+    onApps: () -> Unit,
+    onShare: () -> Unit,
+    onAbout: () -> Unit,
 ) {
-    val extra = LocalExtra.current
     val context = LocalContext.current
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(extra.bgTop, extra.bgBottom)))
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding(),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
-            Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleLarge)
-        }
-        Column(
-            Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Section(stringResource(R.string.appearance)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(ThemeMode.SYSTEM to R.string.theme_system, ThemeMode.LIGHT to R.string.theme_light, ThemeMode.DARK to R.string.theme_dark)
-                        .forEach { (m, res) ->
-                            val sel = settings.theme == m
-                            Text(
-                                stringResource(res),
-                                Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .clickable { onTheme(m) }
-                                    .padding(vertical = 12.dp),
-                                color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                style = MaterialTheme.typography.labelLarge,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
-                        }
-                }
-            }
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val warp by vm.warp.collectAsStateWithLifecycle()
+    val licenseBusy by vm.licenseBusy.collectAsStateWithLifecycle()
+    val strictDns by vm.privateDnsStrict.collectAsStateWithLifecycle()
+    val coverage by vm.iranCoverage.collectAsStateWithLifecycle()
+    val core by vm.core.collectAsStateWithLifecycle()
 
-            if (engineAvailable) {
-                Section(stringResource(R.string.accounts_section)) {
-                    if (accounts.isEmpty()) {
-                        Text(stringResource(R.string.no_accounts), color = extra.muted, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    accounts.forEach { a -> AccountRow(a, onRemoveAccount, onRefreshAccount, onActivateAccount) }
-                    FilledTonalButton(onClick = onAddAccount, shape = RoundedCornerShape(14.dp)) {
-                        Icon(Icons.Filled.Add, null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.add_account))
-                    }
-                }
-            }
-
-            Section(stringResource(R.string.vless_section)) {
-                var url by rememberSaveable(settings.subUrl) { mutableStateOf(settings.subUrl) }
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    OutlinedTextField(
-                        url, { url = it }, Modifier.fillMaxWidth(),
-                        label = { Text(stringResource(R.string.sub_url)) },
-                        singleLine = true, shape = RoundedCornerShape(14.dp),
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onSaveSub(url) }, shape = RoundedCornerShape(14.dp), enabled = url != settings.subUrl) {
-                        Text(stringResource(R.string.save))
-                    }
-                    FilledTonalButton(onClick = onRefreshSub, shape = RoundedCornerShape(14.dp)) {
-                        Icon(Icons.Filled.Refresh, null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.refresh_list))
-                    }
-                }
-                var paste by rememberSaveable { mutableStateOf("") }
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    OutlinedTextField(
-                        paste, { paste = it }, Modifier.fillMaxWidth().animateContentSize(),
-                        label = { Text(stringResource(R.string.paste_links)) },
-                        maxLines = 4, shape = RoundedCornerShape(14.dp),
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = { onImport(paste); paste = "" }, enabled = paste.isNotBlank(), shape = RoundedCornerShape(14.dp),
-                    ) { Text(stringResource(R.string.add)) }
-                    FilledTonalButton(onClick = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = runCatching { cm.primaryClip }.getOrNull()
-                        val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(context)?.toString() else null
-                        onImport(text.orEmpty())
-                    }, shape = RoundedCornerShape(14.dp)) { Text(stringResource(R.string.import_clipboard)) }
-                }
-                AnimatedVisibility(settings.customLinks.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.my_servers, settings.customLinks.size), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = onClearCustom) { Text(stringResource(R.string.clear_all), color = MaterialTheme.colorScheme.error) }
-                    }
-                }
-            }
-
-            Section(stringResource(R.string.routing_section)) {
-                ToggleRow(stringResource(R.string.bypass_iran), stringResource(R.string.bypass_iran_hint), settings.bypassIran, onBypass)
-                ToggleRow(stringResource(R.string.fragment), stringResource(R.string.fragment_hint), settings.fragment, onFragment)
-            }
-
-            Section(stringResource(R.string.about)) {
-                Text(stringResource(R.string.version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.bodyMedium)
-                Text(stringResource(R.string.credits), style = MaterialTheme.typography.bodySmall, color = extra.muted)
-                Text(stringResource(R.string.license), style = MaterialTheme.typography.bodySmall, color = extra.muted)
-            }
-            Spacer(Modifier.height(24.dp))
-        }
+    LaunchedEffect(Unit) {
+        vm.refreshMozilla()
+        vm.refreshWarp()
+        vm.loadIranCoverage()
     }
-}
 
-@Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    val extra = LocalExtra.current
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(extra.card)
-            .border(1.dp, extra.cardBorder, RoundedCornerShape(24.dp))
-            .padding(16.dp)
-            .animateContentSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-        content()
-    }
-}
-
-@Composable
-private fun ToggleRow(title: String, hint: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable { onChange(!value) }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
-        }
-        Switch(checked = value, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-private fun AccountRow(a: MozAccount, onRemove: (String) -> Unit, onRefresh: (String) -> Unit, onActivate: (String) -> Unit) {
-    var confirm by remember { mutableStateOf(false) }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable { if (!a.active) onActivate(a.id) }
-            .padding(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.AccountCircle, null, tint = if (a.active) Brand.Green else LocalExtra.current.muted)
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text(a.email, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    listOfNotNull(
-                        if (a.active) stringResource(R.string.active) else null,
-                        when (a.status) {
-                            "ready", "active" -> stringResource(R.string.acc_ready)
-                            "reauth_required" -> stringResource(R.string.acc_needs_signin)
-                            "reserved", "quota_exhausted" -> stringResource(R.string.acc_waiting)
-                            else -> a.status
-                        },
-                        when {
-                            a.limit < 0 -> stringResource(R.string.quota_unlimited)
-                            a.limit > 0 -> stringResource(R.string.quota_of, Format.bytes(a.used), Format.bytes(a.limit))
-                            else -> null
-                        },
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted,
+    Page(stringResource(R.string.settings), onBack) {
+        SectionTitle(stringResource(R.string.appearance))
+        Card {
+            Column(Modifier.padding(16.dp)) {
+                Text(stringResource(R.string.theme), style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(8.dp))
+                Choices(
+                    listOf(
+                        ThemeMode.SYSTEM to stringResource(R.string.theme_system),
+                        ThemeMode.LIGHT to stringResource(R.string.theme_light),
+                        ThemeMode.DARK to stringResource(R.string.theme_dark),
+                    ),
+                    s.theme, AppSettings::setTheme,
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(stringResource(R.string.language), style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(8.dp))
+                Choices(
+                    listOf(
+                        Language.SYSTEM to stringResource(R.string.lang_system),
+                        Language.FA to stringResource(R.string.lang_fa),
+                        Language.EN to stringResource(R.string.lang_en),
+                    ),
+                    s.language, onLanguage,
                 )
             }
-            IconButton(onClick = { onRefresh(a.id) }) { Icon(Icons.Filled.Refresh, stringResource(R.string.refresh_quota)) }
-            IconButton(onClick = { if (confirm) onRemove(a.id) else confirm = true }) {
-                Icon(Icons.Filled.Delete, stringResource(R.string.remove), tint = if (confirm) MaterialTheme.colorScheme.error else LocalExtra.current.muted)
+            SwitchRow(
+                Ic.contrast, stringResource(R.string.amoled), stringResource(R.string.amoled_hint),
+                s.amoled, enabled = s.theme != ThemeMode.LIGHT, onChange = AppSettings::setAmoled,
+            )
+        }
+
+        SectionTitle(stringResource(R.string.connection_section))
+        Card {
+            SwitchRow(Ic.shieldLock, stringResource(R.string.kill_switch), stringResource(R.string.kill_switch_hint), s.killSwitch, onChange = AppSettings::setKillSwitch)
+            SwitchRow(Ic.sync, stringResource(R.string.auto_reconnect), stringResource(R.string.auto_reconnect_hint), s.autoReconnect, onChange = AppSettings::setAutoReconnect)
+            SwitchRow(Ic.restart, stringResource(R.string.connect_on_boot), null, s.connectOnBoot, onChange = AppSettings::setConnectOnBoot)
+            NavRow(Ic.shield, stringResource(R.string.always_on), stringResource(R.string.always_on_hint)) {
+                runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
+        }
+        if (s.mode == ConnectionMode.FIREFOX && strictDns) {
+            Spacer(Modifier.height(12.dp))
+            Hint(Ic.warning, stringResource(R.string.private_dns_hint), stringResource(R.string.open_settings)) {
+                runCatching { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+        }
+
+        SectionTitle(stringResource(R.string.routing_section))
+        Card {
+            val iranHint = if (s.mode == ConnectionMode.WARP && Build.VERSION.SDK_INT < 33 && coverage >= 0) {
+                stringResource(R.string.bypass_iran_warp_old, (coverage * 100).roundToInt())
+            } else {
+                stringResource(R.string.bypass_iran_hint)
+            }
+            SwitchRow(Ic.location, stringResource(R.string.bypass_iran), iranHint, s.bypassIran, onChange = vm::setBypassIran)
+            NavRow(
+                Ic.apps, stringResource(R.string.split_tunnel),
+                when (s.splitMode) {
+                    SplitMode.OFF -> stringResource(R.string.split_off)
+                    SplitMode.EXCLUDE -> stringResource(R.string.split_exclude) + " · " + stringResource(R.string.split_count, s.splitApps.size)
+                    SplitMode.ONLY -> stringResource(R.string.split_only) + " · " + stringResource(R.string.split_count, s.splitApps.size)
+                },
+                onApps,
+            )
+            NavRow(
+                Ic.hotspot, stringResource(R.string.sharing),
+                if (core?.share?.on == true) stringResource(R.string.sharing_on) else stringResource(R.string.sharing_hint),
+                onShare,
+            )
+        }
+
+        SectionTitle(stringResource(R.string.warp_section))
+        Card {
+            Column(Modifier.padding(16.dp)) {
+                var key by rememberSaveable { mutableStateOf("") }
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Sym(Ic.key, tint = MaterialTheme.colorScheme.primary, size = 20.dp)
+                    Spacer(Modifier.padding(start = 8.dp))
+                    Text(stringResource(R.string.warp_license), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(
+                        if (warp?.plus == true) stringResource(R.string.warp_plus) else stringResource(R.string.warp_account_free),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (warp?.plus == true) MaterialTheme.colorScheme.tertiary else LocalExtra.current.muted,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    OutlinedTextField(
+                        key, { key = it.trim() }, Modifier.fillMaxWidth(),
+                        placeholder = { Text("xxxxxxxx-xxxxxxxx-xxxxxxxx") },
+                        singleLine = true, shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+                    )
+                }
+                Text(stringResource(R.string.warp_license_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+                Spacer(Modifier.height(8.dp))
+                if (licenseBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Button(
+                    onClick = { vm.applyWarpLicense(key) }, enabled = key.length >= 26 && !licenseBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.apply)) }
+            }
+        }
+
+        SectionTitle(stringResource(R.string.accounts_section))
+        Card {
+            if (accounts.isEmpty()) {
+                Row2(Ic.account, stringResource(R.string.no_accounts))
+            }
+            accounts.forEachIndexed { i, a ->
+                if (i > 0) HorizontalDivider(color = LocalExtra.current.cardBorder)
+                AccountItem(a, vm)
+            }
+            NavRow(Ic.add, stringResource(R.string.add_account), onClick = onAddAccount)
+        }
+
+        SectionTitle(stringResource(R.string.about))
+        Card {
+            NavRow(Ic.info, stringResource(R.string.about), onClick = onAbout)
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun AccountItem(a: MozAccount, vm: MainViewModel) {
+    val status = when (a.status) {
+        "ready", "active" -> stringResource(R.string.acc_ready)
+        "reauth_required" -> stringResource(R.string.acc_needs_signin)
+        "reserved", "quota_exhausted" -> stringResource(R.string.acc_waiting)
+        else -> a.status
+    }
+    val usage = when {
+        a.limit < 0 -> stringResource(R.string.quota_unlimited)
+        a.limit > 0 -> stringResource(R.string.quota_of, Format.bytes(a.used), Format.bytes(a.limit))
+        else -> ""
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Sym(Ic.mail, tint = MaterialTheme.colorScheme.primary, size = 20.dp)
+            Spacer(Modifier.padding(start = 8.dp))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(a.email, style = MaterialTheme.typography.bodyLarge, maxLines = 1, modifier = Modifier.weight(1f))
+            }
+            if (a.active) {
+                Text(stringResource(R.string.active), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
+            }
+        }
+        Text(
+            listOf(status, usage).filter { it.isNotEmpty() }.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted,
+        )
+        if (a.limit > 0) {
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { (a.used.toFloat() / a.limit).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (!a.active) TextButton(onClick = { vm.activateAccount(a.id) }) { Text(stringResource(R.string.use_account)) }
+            TextButton(onClick = { vm.refreshAccount(a.id) }) { Text(stringResource(R.string.refresh_quota)) }
+            OutlinedButton(onClick = { vm.removeAccount(a.id) }) { Text(stringResource(R.string.remove)) }
         }
     }
 }

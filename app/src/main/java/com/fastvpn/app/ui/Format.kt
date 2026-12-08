@@ -21,17 +21,5 @@ object Format {
         return String.format(Locale.US, "%02d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
     }
 
-    fun flag(code: String): String {
-        val c = code.uppercase(Locale.US)
-        if (c.length != 2 || !c.all { it in 'A'..'Z' }) return "🌐"
-        return String(Character.toChars(0x1F1E6 + (c[0] - 'A'))) + String(Character.toChars(0x1F1E6 + (c[1] - 'A')))
-    }
-
-    fun guessFlag(name: String): String {
-        val cps = name.codePoints().toArray()
-        if (cps.size >= 2 && cps[0] in 0x1F1E6..0x1F1FF && cps[1] in 0x1F1E6..0x1F1FF) return String(cps, 0, 2)
-        return "⚡"
-    }
-
     fun date(iso: String): String = iso.take(10)
 }
