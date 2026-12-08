@@ -118,6 +118,10 @@ type vpnSession struct {
 	redo   func() error // reconnects the stream path
 	step   atomic.Value // string: what Auto tries now
 
+	// names caches what shared devices looked up through the tunnel
+	// (sharedial.go).
+	names nameCache
+
 	state   atomic.Value // string
 	errText atomic.Value // string
 	ping    atomic.Int64
@@ -249,6 +253,7 @@ func StopVPN() {
 	if s == nil {
 		return
 	}
+	vpnEndedAt.Store(time.Now().UnixNano())
 	s.cancel()
 	if s.stack != nil {
 		s.stack.Close()
@@ -665,44 +670,4 @@ func (c connPacket) ReadPacket(p []byte) (int, error) { return c.Read(p) }
 func (c connPacket) WritePacket(p []byte) error {
 	_, err := c.Write(p)
 	return err
-}
-
-// tunnelResolver looks names up through the session's tunnel, for shared
-// connections.
-func tunnelResolver(s *vpnSession) *net.Resolver {
-	return &net.Resolver{
-		PreferGo: true,
-		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			t := s.tunnel()
-			if t == nil {
-				return nil, errTunnelDown
-			}
-			return t.DialUDP(netip.MustParseAddrPort("1.1.1.1:53"))
-		},
-	}
-}
-
-// dialTunnel connects to host:port through the session's tunnel, looking
-// the name up there.
-func dialTunnel(ctx context.Context, s *vpnSession, target string) (net.Conn, error) {
-	t := s.tunnel()
-	if t == nil {
-		return nil, errTunnelDown
-	}
-	host, port, err := net.SplitHostPort(target)
-	if err != nil {
-		return nil, err
-	}
-	ap, err := netip.ParseAddrPort(target)
-	if err != nil {
-		addrs, err := tunnelResolver(s).LookupNetIP(ctx, "ip4", host)
-		if err != nil || len(addrs) == 0 {
-			return nil, fmt.Errorf("looking up %s through the tunnel failed", host)
-		}
-		ap, err = netip.ParseAddrPort(net.JoinHostPort(addrs[0].String(), port))
-		if err != nil {
-			return nil, err
-		}
-	}
-	return t.DialTCP(ctx, ap)
 }

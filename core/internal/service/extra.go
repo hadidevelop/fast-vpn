@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"sync"
@@ -53,6 +54,13 @@ var errNoEngine = &net.OpError{Op: "dial", Net: "tcp", Err: errEngineDown{}}
 type errEngineDown struct{}
 
 func (errEngineDown) Error() string { return "the proxy is not running" }
+
+// IsEngineDown reports whether err means the proxy is not running now
+// (off, waiting, restarting), so that a caller may wait for it.
+func IsEngineDown(err error) bool {
+	var down errEngineDown
+	return errors.As(err, &down) || errors.Is(err, errProxyNotRunning)
+}
 
 // DialTunnel opens a TCP connection to target (host:port) for the phone's
 // VPN, in process: the same rules, routing, and list of connections as the

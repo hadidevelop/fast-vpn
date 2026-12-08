@@ -48,6 +48,11 @@ class FastVpnService : VpnService() {
         private const val CHANNEL_ID = "fastvpn_status"
         private const val HOLDER = "vpn"
         private const val STOP_TIMEOUT_MS = 6_000L
+        private const val SHARE_FOLLOW_DELAY_MS = 2_000L
+
+        // How often (in status ticks of a second) sharing checks that it
+        // listens on the phone's current Wi-Fi and hotspot addresses.
+        private const val SHARE_FOLLOW_TICKS = 5
     }
 
     // How a session ended: what to tell the user, and whether trying again
@@ -242,6 +247,9 @@ class FastVpnService : VpnService() {
                 return Ended(EngineErrors.messageFor(code), engineDetail, retry)
             }
             VpnState.stats(st.pingMs, st.down, st.up, st.totalDown, st.totalUp)
+            // Turning the hotspot on need not change the phone's own network,
+            // so no callback says it: look now and then.
+            if (st.share.on && tick % SHARE_FOLLOW_TICKS == 0) runCatching { EngineCore.followShareAddresses(st.share) }
             when (st.state) {
                 "connected" -> {
                     if (sessionStart == 0L) sessionStart = SystemClock.elapsedRealtime()
@@ -433,18 +441,34 @@ class FastVpnService : VpnService() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val cb = object : ConnectivityManager.NetworkCallback() {
             private var current: Network? = null
+
+            // The core was told there is no network ("net 0"): the next
+            // network must be reported, or the core keeps believing the
+            // phone is offline (Firefox mode then never rebuilds its session).
+            private var reportedLost = false
+
             override fun onAvailable(network: Network) {
                 val caps = cm.getNetworkCapabilities(network)
                 if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return
-                val changed = current != null && current != network
+                val changed = (current != null && current != network) || (current == null && reportedLost)
                 current = network
+                reportedLost = false
                 runCatching { setUnderlyingNetworks(arrayOf(network)) }
-                if (changed) scope.launch { runCatching { EngineCore.command("net 1") } }
+                if (changed) {
+                    scope.launch {
+                        runCatching { EngineCore.command("net 1") }
+                        // The hotspot's or the new Wi-Fi's address comes up a
+                        // moment later.
+                        delay(SHARE_FOLLOW_DELAY_MS)
+                        runCatching { EngineCore.followShareAddresses() }
+                    }
+                }
             }
 
             override fun onLost(network: Network) {
                 if (network != current) return
                 current = null
+                reportedLost = true
                 scope.launch { runCatching { EngineCore.command("net 0") } }
             }
         }
@@ -482,6 +506,9 @@ class FastVpnService : VpnService() {
                 if (engineHeld) {
                     engineHeld = false
                     withTimeoutOrNull(STOP_TIMEOUT_MS) {
+                        // Sharing carries nothing once the VPN is off: stop
+                        // listening on the Wi-Fi and hotspot.
+                        runCatching { EngineCore.setShare(false, emptyList(), 0, "", "") }
                         EngineCore.stopVpn()
                         runCatching { EngineCore.command("off") }
                     }

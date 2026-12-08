@@ -208,6 +208,9 @@ func NetworkChanged(connected bool) {
 	mu.Lock()
 	d := running
 	mu.Unlock()
+	if connected {
+		vpnNetworkChanged()
+	}
 	if d != nil {
 		d.NetworkChanged(connected)
 		return

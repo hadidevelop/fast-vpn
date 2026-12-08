@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"net"
 	"net/http"
 	"runtime/debug"
 	"sync"
@@ -221,23 +220,4 @@ func stopShare() {
 		srv.Close()
 		logx.Info("sharing stopped")
 	}
-}
-
-// dialShared carries a shared device's connection the way the VPN's mode
-// does.
-func dialShared(ctx context.Context, target, client string) (net.Conn, error) {
-	if s := currentVPN(); s != nil && (s.mode == ModeWarp || s.mode == ModeMasque) {
-		return dialTunnel(ctx, s, target)
-	}
-	if s := currentVPN(); s != nil && streamMode(s.mode) {
-		if p := s.currentPath(); p != nil {
-			return p.Dial(ctx, target)
-		}
-		return nil, errTunnelDown
-	}
-	d := daemon()
-	if d == nil {
-		return nil, errors.New("the core does not run")
-	}
-	return d.DialShared(target, client)
 }

@@ -392,6 +392,15 @@ func (t *Tunnel) DialUDP(dst netip.AddrPort) (net.Conn, error) {
 	return t.stack.DialUDP(dst)
 }
 
+// Redial ends the current session, so that a new one is opened at once
+// (supervise), on the network the device has now; the tunnel and its
+// stack stay, and so do the connections through it that survive the gap.
+func (t *Tunnel) Redial() {
+	if s, _ := t.session(); s != nil {
+		s.close()
+	}
+}
+
 // Close ends the tunnel.
 func (t *Tunnel) Close() {
 	t.cancel()

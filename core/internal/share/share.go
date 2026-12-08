@@ -80,6 +80,7 @@ func Start(cfg Config, dial Dialer) (*Server, error) {
 		clients:  map[netip.Addr]time.Time{},
 		slots:    make(chan struct{}, maxClients),
 	}
+	var lastErr error
 	for _, a := range cfg.Addresses {
 		ip, err := netip.ParseAddr(a)
 		if err != nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() && !testLoopback {
@@ -87,12 +88,19 @@ func Start(cfg Config, dial Dialer) (*Server, error) {
 		}
 		ln, err := net.Listen("tcp", net.JoinHostPort(ip.String(), strconv.Itoa(cfg.Port)))
 		if err != nil {
-			s.Close()
-			return nil, fmt.Errorf("share: %w", err)
+			// An interface may have gone between the app reading its
+			// addresses and this (the hotspot turned off, Wi-Fi left):
+			// the others are still served.
+			lastErr = err
+			logx.Warn("sharing: cannot listen addr=%s err=%s", ip, logx.Err(err))
+			continue
 		}
 		s.lns = append(s.lns, ln)
 	}
 	if len(s.lns) == 0 {
+		if lastErr != nil {
+			return nil, fmt.Errorf("share: %w", lastErr)
+		}
 		return nil, errors.New("share: no Wi-Fi or hotspot address to listen on")
 	}
 	for _, ln := range s.lns {

@@ -39,7 +39,7 @@ The app excludes itself from the VPN, so the core's own sockets go directly.
 | `POST warp/scan` | scans endpoints, `{"endpoints":[{"endpoint","ping_ms","error"}]}` fastest first |
 | `POST warp/license` `{"license"}` | applies a WARP+ key |
 | `POST warp/endpoint` `{"endpoint"}` | fixes the endpoint; `""` goes back to the fastest |
-| `GET/POST share` `{"on","addresses","port","username","password"}` | sharing: HTTP and SOCKS5 on one port, only on the addresses given (the app passes its Wi-Fi and hotspot addresses), a client blocked after 5 failed logins |
+| `GET/POST share` `{"on","addresses","port","username","password"}` | sharing: HTTP and SOCKS5 on one port, only on the addresses given (the app passes its Wi-Fi and hotspot addresses), a client blocked after 5 failed logins; each connection goes the way the VPN's mode carries the phone's own (tunnel, stream path, or Firefox proxy), waiting while the VPN connects or reconnects; an address that cannot be listened on is skipped |
 | `GET routes/iran` | `exclude` (Android 13+, `excludeRoute`), `include` and `coverage` (older Android: routes without Iran's /17 and larger blocks) |
 
 ## Security

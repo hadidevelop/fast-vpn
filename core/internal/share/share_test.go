@@ -142,3 +142,75 @@ func TestHTTPConnect(t *testing.T) {
 		t.Fatalf("relay %q", b)
 	}
 }
+
+// An address that cannot be listened on (an interface that went away)
+// leaves the others served.
+func TestListensWhenOneAddressFails(t *testing.T) {
+	// 192.0.2.1 (TEST-NET-1) is on no interface of this machine.
+	s, err := Start(Config{Addresses: []string{"192.0.2.1", "127.0.0.2"}, Port: freePort(t)}, echoDialer(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if l := s.Listening(); len(l) != 1 || !strings.HasPrefix(l[0], "127.0.0.2:") {
+		t.Fatalf("listening %v", l)
+	}
+	if _, err := Start(Config{Addresses: []string{"192.0.2.1"}, Port: freePort(t)}, echoDialer(t)); err == nil {
+		t.Fatal("started with no address to listen on")
+	}
+}
+
+// The dialer gets the target the device asked for, for SOCKS5 with a name
+// and for plain HTTP.
+func TestTargets(t *testing.T) {
+	got := make(chan string, 4)
+	echo := echoDialer(t)
+	dial := func(ctx context.Context, target, client string) (net.Conn, error) {
+		got <- target
+		return echo(ctx, target, client)
+	}
+	s, err := Start(Config{Addresses: []string{"127.0.0.2"}, Port: freePort(t)}, dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, err := net.Dial("tcp", s.Listening()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	c.Write([]byte{5, 1, 0})
+	b := make([]byte, 2)
+	if _, err := io.ReadFull(c, b); err != nil || b[1] != 0 {
+		t.Fatalf("method %v %v", b, err)
+	}
+	name := "example.org"
+	req := append([]byte{5, 1, 0, 3, byte(len(name))}, name...)
+	req = append(req, 0x01, 0xbb)
+	c.Write(req)
+	reply := make([]byte, 10)
+	if _, err := io.ReadFull(c, reply); err != nil || reply[1] != 0 {
+		t.Fatalf("connect reply %v %v", reply, err)
+	}
+	if tg := <-got; tg != "example.org:443" {
+		t.Fatalf("target %q", tg)
+	}
+	c.Write([]byte("ok"))
+	if _, err := io.ReadFull(c, b); err != nil || string(b) != "ok" {
+		t.Fatalf("relay %q %v", b, err)
+	}
+
+	h, err := net.Dial("tcp", s.Listening()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	_ = h.SetDeadline(time.Now().Add(5 * time.Second))
+	// The echo server sends the request back, which reads as no response:
+	// only the target matters here.
+	h.Write([]byte("GET http://example.net/x HTTP/1.1\r\nHost: example.net\r\n\r\n"))
+	if tg := <-got; tg != "example.net:80" {
+		t.Fatalf("http target %q", tg)
+	}
+}

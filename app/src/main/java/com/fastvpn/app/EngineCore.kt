@@ -644,6 +644,24 @@ object EngineCore {
         return parseShare(JSONObject(api("POST", "/api/mobile/share", body)))
     }
 
+    // Sharing listens on the Wi-Fi and hotspot addresses it was given. When
+    // they change (the hotspot turned on, which on a phone with one Wi-Fi
+    // radio also drops its Wi-Fi; another Wi-Fi), it listens again on the
+    // ones there are now, with the same port and login. Returns the new
+    // state, or null when nothing changed.
+    suspend fun followShareAddresses(current: ShareState? = null): ShareState? {
+        val st = current ?: mobileStatus().share
+        if (!st.on) return null
+        val now = withContext(Dispatchers.IO) { NetUtil.shareAddresses() }
+        if (now.isEmpty()) return null
+        val hosts = st.listening.map { it.substringBeforeLast(':') }.toSet()
+        if (hosts == now.toSet()) return null
+        val s = AppSettings.value
+        val port = if (st.port > 0) st.port else s.sharePort
+        Log.i(TAG, "sharing follows the network: ${now.size} address(es)")
+        return setShare(true, now, port, s.shareUser, s.sharePass)
+    }
+
     suspend fun iranRoutes(): IranRoutes {
         val j = JSONObject(api("GET", "/api/mobile/routes/iran"))
         fun list(name: String): List<String> {
