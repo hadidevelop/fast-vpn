@@ -129,15 +129,20 @@ jobs:
       - name: Verify signatures
         run: |
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          fail=0
           for apk in dist/*.apk; do
             echo "== $(basename "$apk")"
-            out=$("$apksigner" verify --print-certs -v "$apk")
-            echo "$out" | grep -E "^Verified using v[123] scheme|Signer #1 certificate (DN|SHA-256)"
+            # minSdk is 24, where apksigner skips the JAR (v1) check; ask it to check as an
+            # Android 6 installer would so v1 is actually verified.
+            out=$("$apksigner" verify --print-certs -v --min-sdk-version 23 "$apk")
+            echo "$out" | grep -v "^WARNING"
             for v in 1 2 3; do
-              echo "$out" | grep -q "^Verified using v$v scheme.*: true" || { echo "::error::$apk is not signed with v$v"; exit 1; }
+              echo "$out" | grep -q "^Verified using v$v scheme.*: true" || { echo "::error::$apk is not signed with v$v"; fail=1; }
             done
-            unzip -l "$apk" | grep -q 'libfastcore.so' || { echo "::error::$apk has no core"; exit 1; }
+            unzip -l "$apk" | grep -qE 'META-INF/[^/]+\.(RSA|EC|DSA)$' || { echo "::error::$apk has no JAR signature"; fail=1; }
+            unzip -l "$apk" | grep -q 'libfastcore.so' || { echo "::error::$apk has no core"; fail=1; }
           done
+          [ "$fail" = 0 ]
           sha256sum dist/*
 
       - name: Upload APKs as workflow artifact
