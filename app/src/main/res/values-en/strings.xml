@@ -373,4 +373,6 @@
     <string name="exit_ip_copied">IP address copied</string>
     <string name="exit_ip_copy">Copy the IP address</string>
     <string name="exit_ip_failed">Could not get the IP · retry</string>
+    <string name="exit_ip_retry">Retry</string>
+    <string name="exit_direct">Without VPN</string>
 </resources>

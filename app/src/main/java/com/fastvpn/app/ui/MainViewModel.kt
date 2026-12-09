@@ -57,19 +57,22 @@ sealed interface SignInUi {
 
 data class AppEntry(val pkg: String, val label: String, val system: Boolean)
 
-// The exit address chip on Home.
+// The address chip on Home: while connected, where the traffic leaves the
+// VPN; while disconnected, the phone's own address (direct).
 sealed interface ExitUi {
     data object Hidden : ExitUi
-    data object Loading : ExitUi
-    data class Ready(val ip: String, val country: String) : ExitUi
-    data object Failed : ExitUi
+    data class Loading(val direct: Boolean) : ExitUi
+    data class Ready(val ip: String, val country: String, val city: String, val direct: Boolean) : ExitUi
+    data class Failed(val direct: Boolean) : ExitUi
 }
 
-// What the exit depends on: asked again when any of it changes.
+// What the address depends on: asked again when any of it changes. The
+// server's display name is left out on purpose: the service names it again
+// every few seconds, and a name that changed while the address was being
+// asked used to cancel the question before it could answer.
 private data class ExitKey(
+    val direct: Boolean,
     val mode: ConnectionMode,
-    val server: String,
-    val code: String,
     val since: Long,
     val epoch: Int,
     val retry: Int,
@@ -119,6 +122,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val exit: StateFlow<ExitUi> = _exit
     private val exitRetry = MutableStateFlow(0)
 
+    // The connection the shown address belongs to (connectedSince).
+    private var lastExitSince = -1L
+
+    // When the phone's own address was last asked (elapsedRealtime).
+    private var lastDirectAt = 0L
+    private val directTick = MutableStateFlow(0)
+
     // The stream modes (ModesState.kt).
     internal val modesState = ModesState()
 
@@ -136,6 +146,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun setVisible(on: Boolean) {
         visible.value = on
+        if (on) refreshDirectExit()
     }
 
     init {
@@ -156,42 +167,67 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         followExit()
     }
 
-    // The exit address: asked once each time the VPN connects, reconnects,
-    // changes network or location (VpnState.exitChanged), and on a tap
-    // after a failure; never polled. A change while one is asked cancels it.
+    // The address: asked each time the VPN connects or reconnects, the
+    // network or the location changes (VpnState.exitChanged), and on a tap
+    // on the failed chip; with the VPN off, the phone's own address when
+    // Home comes back on screen (at most once a minute) or on a tap. Never
+    // polled. Each question tries a few times with growing pauses; a change
+    // while one is asked replaces it.
     private fun followExit() {
         viewModelScope.launch {
-            combine(vpn, exitRetry) { s, retry ->
-                if (s.status == Status.CONNECTED) ExitKey(s.mode, s.server, s.serverCode, s.connectedSince, s.exitEpoch, retry) else null
+            combine(vpn, exitRetry, directTick) { s, retry, tick ->
+                when (s.status) {
+                    Status.CONNECTED -> ExitKey(false, s.mode, s.connectedSince, s.exitEpoch, retry)
+                    Status.DISCONNECTED -> ExitKey(true, ConnectionMode.FIREFOX, 0, tick, retry)
+                    else -> null
+                }
             }.distinctUntilChanged().collectLatest { key ->
                 if (key == null) {
                     _exit.value = ExitUi.Hidden
                     return@collectLatest
                 }
-                _exit.value = ExitUi.Loading
+                val before = _exit.value
+                // Within one connection a new question keeps the address
+                // shown until the answer comes.
+                val keep = before is ExitUi.Ready && before.direct == key.direct && !key.direct && lastExitSince == key.since
+                if (!keep) _exit.value = ExitUi.Loading(key.direct)
+                lastExitSince = key.since
                 // Let a restarting engine (another location) settle, and
                 // ask only while someone can see Home.
-                delay(EXIT_SETTLE_MS)
-                visible.first { it }
+                delay(if (key.direct) DIRECT_SETTLE_MS else EXIT_SETTLE_MS)
                 var got: ExitInfo? = null
-                for (attempt in 0 until EXIT_ATTEMPTS) {
+                for (attempt in EXIT_BACKOFF_MS.indices) {
+                    if (attempt > 0) delay(EXIT_BACKOFF_MS[attempt])
+                    visible.first { it }
                     got = try {
-                        EngineCore.exit().takeIf { it.ip.isNotBlank() }
+                        EngineCore.exit(key.direct).takeIf { ExitCheck.validIp(it.ip) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         null
                     }
                     if (got != null) break
-                    delay(EXIT_RETRY_MS)
                 }
-                _exit.value = got?.let { ExitUi.Ready(it.ip, it.country) } ?: ExitUi.Failed
+                if (key.direct) lastDirectAt = android.os.SystemClock.elapsedRealtime()
+                _exit.value = got?.let {
+                    ExitUi.Ready(it.ip, ExitCheck.country(it.country), ExitCheck.city(it.city), key.direct)
+                } ?: if (keep) before else ExitUi.Failed(key.direct)
             }
         }
     }
 
     fun retryExit() {
         exitRetry.update { it + 1 }
+    }
+
+    // Home is on screen again with the VPN off: the network may have
+    // changed meanwhile, so the phone's own address is asked again, at most
+    // once a minute.
+    private fun refreshDirectExit() {
+        if (vpn.value.status != Status.DISCONNECTED) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastDirectAt != 0L && now - lastDirectAt < DIRECT_REFRESH_MS) return
+        directTick.update { it + 1 }
     }
 
     internal val application: Application get() = app
@@ -327,6 +363,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             } finally {
                 _finding.value = false
             }
+            // A second tap may have stopped it while the location was set
+            // (runCatching above does not pass the cancel on).
+            if (!isActive) return@launch
             startVpn()
         }
     }
@@ -686,7 +725,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         private const val UI_HOLDER = "ui"
         private const val STATUS_POLL_MS = 2_000L
         private const val EXIT_SETTLE_MS = 700L
-        private const val EXIT_ATTEMPTS = 2
-        private const val EXIT_RETRY_MS = 3_000L
+        private const val DIRECT_SETTLE_MS = 300L
+        private const val DIRECT_REFRESH_MS = 60_000L
+
+        // Pauses before each attempt: four tries within about half a minute
+        // (each answers within the core's 15 s).
+        private val EXIT_BACKOFF_MS = longArrayOf(0L, 2_000L, 4_000L, 8_000L)
     }
 }

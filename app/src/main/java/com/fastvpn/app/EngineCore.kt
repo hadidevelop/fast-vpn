@@ -68,9 +68,10 @@ data class MasqueInfo(
 // What a test of an Xray config found.
 data class XrayResult(val index: Int, val name: String, val ping: Long, val error: String)
 
-// The public address the VPN's traffic leaves from, and its country
-// (ISO code, upper case; empty when unknown).
-data class ExitInfo(val ip: String, val country: String)
+// The public address the traffic leaves from, its country (ISO code, upper
+// case; empty when unknown) and city (empty when unknown). direct: the
+// phone's own address, asked with the VPN off.
+data class ExitInfo(val ip: String, val country: String, val city: String = "", val direct: Boolean = false)
 
 // Events of the streamed Xray ping; indexes are into the links sent.
 sealed interface XrayPingEvent {
@@ -195,12 +196,15 @@ object EngineCore {
         ensureStarted(context)
     }
 
+    // The core stops when its last holder lets go. The check is made again
+    // under the lock that stops it: a holder that came in between (the VPN
+    // starting as the screen closes) keeps it running.
     suspend fun release(holder: String) {
         val stop = lock.withLock {
             holders -= holder
             holders.isEmpty()
         }
-        if (stop) stop()
+        if (stop) stop(onlyIfUnheld = true)
     }
 
     suspend fun ensureStarted(context: Context) = withContext(Dispatchers.IO) {
@@ -269,8 +273,9 @@ object EngineCore {
         }
     }
 
-    suspend fun stop() = withContext(Dispatchers.IO) {
+    suspend fun stop(onlyIfUnheld: Boolean = false) = withContext(Dispatchers.IO) {
         lock.withLock {
+            if (onlyIfUnheld && holders.isNotEmpty()) return@withLock
             val p = process ?: return@withLock
             try {
                 stdin?.apply { write("quit\n"); flush() }
@@ -309,6 +314,10 @@ object EngineCore {
             if (base.isEmpty()) throw EngineException("Engine core is not running")
 
             val c = URL(base + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            // A blocking read does not see a cancel: closing the connection
+            // ends it, so a cancelled caller does not hold a thread until the
+            // read timeout.
+            val closer = coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { c.disconnect() }
             try {
                 c.requestMethod = method
                 c.connectTimeout = 5_000
@@ -326,8 +335,10 @@ object EngineCore {
                     val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
                     throw EngineException(msg.ifBlank { "HTTP $code" }, code)
                 }
+                ensureActive()
                 text
             } finally {
+                closer?.dispose()
                 c.disconnect()
             }
         }
@@ -644,10 +655,12 @@ object EngineCore {
         return c
     }
 
-    // Asked by the core through the VPN, in every mode (GET /api/mobile/exit).
-    suspend fun exit(): ExitInfo {
-        val j = JSONObject(api("GET", "/api/mobile/exit", timeoutMs = 35_000))
-        return ExitInfo(j.optString("ip"), j.optString("country"))
+    // Asked by the core through the VPN, in every mode (GET /api/mobile/exit);
+    // with direct, outside it while the VPN is off. The core asks several
+    // sources at once and answers within 15 s.
+    suspend fun exit(direct: Boolean = false): ExitInfo {
+        val j = JSONObject(api("GET", "/api/mobile/exit" + if (direct) "?direct=1" else "", timeoutMs = 20_000))
+        return ExitInfo(j.optString("ip"), j.optString("country"), j.optString("city"), j.optBoolean("direct"))
     }
 
     // The streamed ping of every config (POST /api/mobile/xray/ping with

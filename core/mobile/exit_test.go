@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestParseTrace(t *testing.T) {
@@ -24,41 +26,138 @@ func TestParseTrace(t *testing.T) {
 	}
 }
 
-func TestParseGeoIP(t *testing.T) {
-	e, err := parseGeoIP([]byte(`{"ip":"5.6.7.8","country_code":"de","country":"Germany"}`))
-	if err != nil || e.IP != "5.6.7.8" || e.Country != "DE" {
+func TestParseGeoJSON(t *testing.T) {
+	e, err := parseGeoJSON([]byte(`{"ip":"5.6.7.8","country_code":"de","country":"Germany","city":"Frankfurt am Main"}`))
+	if err != nil || e.IP != "5.6.7.8" || e.Country != "DE" || e.City != "Frankfurt am Main" {
+		t.Fatalf("ip.sb: got %+v, %v", e, err)
+	}
+	e, err = parseGeoJSON([]byte(`{"ip":"34.248.143.213","city":"Dublin","country":"IE"}`))
+	if err != nil || e.Country != "IE" || e.City != "Dublin" {
+		t.Fatalf("ipinfo: got %+v, %v", e, err)
+	}
+	if _, err := parseGeoJSON([]byte(`{"ip":"8.8.8.8","success":false}`)); err == nil {
+		t.Fatal("ipwho.is failure must fail")
+	}
+	e, err = parseGeoJSON([]byte(`{"ip":"8.8.8.8","country_code":"US","city":"<script>"}`))
+	if err != nil || e.City != "" {
+		t.Fatalf("odd city kept: %+v, %v", e, err)
+	}
+}
+
+func TestCheckExitRejectsPrivate(t *testing.T) {
+	for _, ip := range []string{"10.0.0.1", "192.168.1.1", "127.0.0.1", "100.64.1.1", "172.19.0.1", "fe80::1", "::", "0.0.0.0", "not-an-ip", "1.2.3"} {
+		if _, err := checkExit(Exit{IP: ip}); err == nil {
+			t.Errorf("%s accepted", ip)
+		}
+	}
+	e, err := checkExit(Exit{IP: "::ffff:1.2.3.4"})
+	if err != nil || e.IP != "1.2.3.4" {
+		t.Fatalf("mapped v4: %+v, %v", e, err)
+	}
+}
+
+type exitStub struct {
+	srv *httptest.Server
+	mu  sync.Mutex
+	// dialed host:port, in order.
+	dialed []string
+}
+
+func newExitStub(t *testing.T, h http.HandlerFunc) *exitStub {
+	t.Helper()
+	s := &exitStub{srv: httptest.NewTLSServer(h)}
+	t.Cleanup(s.srv.Close)
+	old := http.DefaultTransport.(*http.Transport).TLSClientConfig
+	http.DefaultTransport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	t.Cleanup(func() { http.DefaultTransport.(*http.Transport).TLSClientConfig = old })
+	return s
+}
+
+func (s *exitStub) dial(ctx context.Context, addr string) (net.Conn, error) {
+	s.mu.Lock()
+	s.dialed = append(s.dialed, addr)
+	s.mu.Unlock()
+	return (&net.Dialer{}).DialContext(ctx, "tcp", s.srv.Listener.Addr().String())
+}
+
+func shortExitTimes(t *testing.T) {
+	t.Helper()
+	e, tot, st, cw := exitEach, exitTotal, exitStagger, exitCityWait
+	exitEach, exitTotal, exitStagger, exitCityWait = 2*time.Second, 4*time.Second, 20*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { exitEach, exitTotal, exitStagger, exitCityWait = e, tot, st, cw })
+}
+
+// A failing source does not hold the answer up, and the city of a later
+// source with the same address is added to the trace's answer.
+func TestLookupExitParallelWithCity(t *testing.T) {
+	shortExitTimes(t)
+	s := newExitStub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Host == "1.1.1.1":
+			_, _ = w.Write([]byte("ip=9.9.9.9\nloc=SE\n"))
+		case strings.HasPrefix(r.Host, "api.ip.sb"):
+			time.Sleep(50 * time.Millisecond)
+			_, _ = w.Write([]byte(`{"ip":"9.9.9.9","country_code":"SE","city":"Stockholm"}`))
+		default:
+			http.Error(w, "no", http.StatusForbidden)
+		}
+	})
+	e, err := lookupExit(context.Background(), s.dial)
+	if err != nil || e.IP != "9.9.9.9" || e.Country != "SE" || e.City != "Stockholm" {
 		t.Fatalf("got %+v, %v", e, err)
 	}
 }
 
-// The lookup falls through to the next source when one fails, and dials
-// only through the given dial.
-func TestLookupExitFallsBack(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Host == "1.1.1.1":
-			http.Error(w, "no", http.StatusForbidden)
-		case strings.HasPrefix(r.Host, "www.cloudflare.com"):
+// With no city anywhere the first address still comes back.
+func TestLookupExitWithoutCity(t *testing.T) {
+	shortExitTimes(t)
+	s := newExitStub(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.Host, "www.cloudflare.com") {
 			_, _ = w.Write([]byte("ip=9.9.9.9\nloc=SE\n"))
-		default:
-			http.NotFound(w, r)
+			return
 		}
-	}))
-	defer srv.Close()
-	old := http.DefaultTransport.(*http.Transport).TLSClientConfig
-	http.DefaultTransport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	defer func() { http.DefaultTransport.(*http.Transport).TLSClientConfig = old }()
-	var dialed []string
-	dial := func(ctx context.Context, addr string) (net.Conn, error) {
-		dialed = append(dialed, addr)
-		return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
-	}
-	e, err := lookupExit(context.Background(), dial)
+		http.Error(w, "no", http.StatusForbidden)
+	})
+	e, err := lookupExit(context.Background(), s.dial)
 	if err != nil || e.IP != "9.9.9.9" || e.Country != "SE" || e.Source != "www.cloudflare.com" {
 		t.Fatalf("got %+v, %v", e, err)
 	}
-	if len(dialed) != 2 || dialed[0] != "1.1.1.1:443" || dialed[1] != "www.cloudflare.com:443" {
-		t.Fatalf("dialed %v", dialed)
+}
+
+// One source that hangs does not keep the others from answering.
+func TestLookupExitHangingSource(t *testing.T) {
+	shortExitTimes(t)
+	s := newExitStub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == "1.1.1.1" {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			return
+		}
+		if strings.HasPrefix(r.Host, "ipinfo.io") {
+			_, _ = w.Write([]byte(`{"ip":"5.6.7.8","country":"DE","city":"Berlin"}`))
+			return
+		}
+		http.Error(w, "no", http.StatusForbidden)
+	})
+	start := time.Now()
+	e, err := lookupExit(context.Background(), s.dial)
+	if err != nil || e.IP != "5.6.7.8" || e.City != "Berlin" {
+		t.Fatalf("got %+v, %v", e, err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("took %s", time.Since(start))
+	}
+}
+
+func TestLookupExitAllFail(t *testing.T) {
+	shortExitTimes(t)
+	s := newExitStub(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ip=10.0.0.1\n"))
+	})
+	if _, err := lookupExit(context.Background(), s.dial); err == nil {
+		t.Fatal("private addresses must not be an answer")
 	}
 }
 
@@ -67,5 +166,22 @@ func TestExitWithoutVPN(t *testing.T) {
 	handleExit(rec, httptest.NewRequest("GET", "/api/mobile/exit", nil))
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status %d, want 409 with no VPN", rec.Code)
+	}
+}
+
+// The direct address is refused while a VPN session runs.
+func TestExitDirectRefusedWithVPN(t *testing.T) {
+	vpnMu.Lock()
+	vpnCur = &vpnSession{mode: ModeWarp}
+	vpnMu.Unlock()
+	defer func() {
+		vpnMu.Lock()
+		vpnCur = nil
+		vpnMu.Unlock()
+	}()
+	rec := httptest.NewRecorder()
+	handleExit(rec, httptest.NewRequest("GET", "/api/mobile/exit?direct=1", nil))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status %d, want 409 with the VPN on", rec.Code)
 	}
 }

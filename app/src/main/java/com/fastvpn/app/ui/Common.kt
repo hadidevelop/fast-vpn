@@ -355,7 +355,7 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Un
 }
 
 @Composable
-fun Hint(@DrawableRes icon: Int, text: String, action: String? = null, onAction: (() -> Unit)? = null) {
+fun Hint(@DrawableRes icon: Int, text: String, action: String? = null, maxLines: Int = Int.MAX_VALUE, onAction: (() -> Unit)? = null) {
     val shape = RoundedCornerShape(20.dp)
     Row(
         Modifier
@@ -370,7 +370,10 @@ fun Hint(@DrawableRes icon: Int, text: String, action: String? = null, onAction:
         Sym(icon, tint = MaterialTheme.colorScheme.onErrorContainer, size = 20.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+            Text(
+                text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
+                maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+            )
             if (action != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(action, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onErrorContainer)

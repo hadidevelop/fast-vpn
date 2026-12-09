@@ -33,20 +33,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -68,6 +70,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -90,7 +93,6 @@ fun HomeScreen(
     onSignIn: () -> Unit,
 ) {
     val context = LocalContext.current
-    val extra = LocalExtra.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val vpnState = vm.vpn.collectAsStateWithLifecycle()
     // Everything but the figures that change every second: those are read
@@ -138,160 +140,160 @@ fun HomeScreen(
     )
     val modeName = modes.firstOrNull { it.first == settings.mode }?.second.orEmpty()
 
+    // Exit location: the live one while connected, else the chosen one.
+    val live = vpn.status == Status.CONNECTED && vpn.mode == settings.mode && vpn.server.isNotBlank()
+    val (code, label) = when {
+        live -> vpn.serverCode to vpn.server
+        settings.mode == ConnectionMode.AUTO -> "warp" to (
+            if (vpn.status == Status.CONNECTING && autoStep.isNotEmpty()) {
+                stringResource(R.string.auto_trying, stepName(autoStep))
+            } else {
+                stringResource(R.string.auto_hint_short)
+            }
+        )
+        settings.mode == ConnectionMode.XRAY -> "warp" to (
+            settings.xrayConfigs.firstOrNull { it.link == settings.xrayPick }?.name
+                ?: stringResource(R.string.xray_best_count, settings.xrayConfigs.size)
+        )
+        settings.mode == ConnectionMode.PSIPHON -> "warp" to (
+            settings.psiphonRegion.takeIf { it.isNotEmpty() }?.let { Countries.label(context, it, "", it) }
+                ?: stringResource(R.string.psiphon_best)
+        )
+        settings.mode == ConnectionMode.TOR -> "warp" to stringResource(R.string.mode_tor) + (if (settings.torOverMasque) " · MASQUE" else "")
+        settings.mode == ConnectionMode.DNSTT -> "warp" to settings.dnsttDomain.ifEmpty { stringResource(R.string.not_set_up) }
+        settings.mode == ConnectionMode.SSH -> "warp" to settings.sshHost.ifEmpty { stringResource(R.string.not_set_up) }
+        settings.mode == ConnectionMode.MASQUE -> "warp" to stringResource(R.string.mode_masque) + " · " + settings.masqueSni
+        !firefox -> "warp" to (settings.warpEndpoint.ifEmpty { stringResource(R.string.warp_fastest) })
+        settings.mozFastest -> "" to stringResource(if (finding) R.string.status_finding_fastest else R.string.moz_fastest_choice)
+        settings.mozLocation.isEmpty() -> "" to stringResource(R.string.moz_recommended)
+        else -> {
+            val loc = locations.firstOrNull { it.code.equals(settings.mozLocation, ignoreCase = true) }
+            settings.mozLocation to Countries.label(context, settings.mozLocation, loc?.city.orEmpty(), settings.mozLocationName)
+        }
+    }
+    val showSignIn = firefox && (coreError.isNotEmpty() || (accountsLoaded && accounts.isEmpty()))
+    val buttonLabel = stringResource(if (vpn.status == Status.DISCONNECTED && !finding) R.string.btn_connect else R.string.btn_disconnect)
+
+    // The floating bar's height above the navigation bar (its label grows
+    // with the font size), plus a little air.
+    val barSpace = 68.dp + 18.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
+
     Box(Modifier.fillMaxSize()) {
         GlassBackground(accent = accent)
 
-        Column(
+        // One fixed screen, never scrolled: the connect button takes what
+        // the rest leaves, so everything fits from a 720x1600 phone up.
+        BoxWithConstraints(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .navigationBarsPadding()
+                // Room for the floating bar.
+                .padding(start = 20.dp, end = 20.dp, bottom = barSpace),
         ) {
-            // Large title, iOS style.
-            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.logo), null, Modifier.size(34.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                GlassCircleButton(Ic.settings, stringResource(R.string.settings), onSettings)
-            }
+            val compact = maxHeight < COMPACT_HEIGHT
+            val wide = maxWidth > maxHeight && maxHeight < WIDE_MAX_HEIGHT
+            val gap = if (compact) 8.dp else 12.dp
 
-            Spacer(Modifier.height(18.dp))
-            GlassPill(stringResource(R.string.mode_title), modeName, onClick = { modesOpen = true })
-
-            AnimatedVisibility(firefox && strictDns, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                Column {
-                    Spacer(Modifier.height(12.dp))
-                    Hint(Ic.warning, stringResource(R.string.private_dns_hint), stringResource(R.string.open_settings)) {
-                        runCatching {
-                            context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
-            ConnectButton(
-                phase = phase,
-                label = stringResource(if (vpn.status == Status.DISCONNECTED && !finding) R.string.btn_connect else R.string.btn_disconnect),
-                onClick = onToggle,
-                size = 260.dp,
-            )
-            StatusLine(vpn, finding)
-            Spacer(Modifier.height(22.dp))
-
-            AnimatedVisibility(vpn.errorRes != 0, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                Column {
-                    Hint(
-                        Ic.warning,
-                        if (vpn.errorRes != 0) stringResource(vpn.errorRes) + (if (vpn.errorDetail.isNotBlank()) "\n" + vpn.errorDetail else "") else "",
-                        stringResource(R.string.dismiss),
-                    ) { vm.clearError() }
-                    Spacer(Modifier.height(12.dp))
-                }
-            }
-
-            if (firefox && (coreError.isNotEmpty() || (accountsLoaded && accounts.isEmpty()))) {
-                SignInCard(coreError, onSignIn)
-                Spacer(Modifier.height(12.dp))
-            }
-
-            // Exit location: the live one while connected, else the chosen one.
-            val live = vpn.status == Status.CONNECTED && vpn.mode == settings.mode && vpn.server.isNotBlank()
-            val (code, label) = when {
-                live -> vpn.serverCode to vpn.server
-                settings.mode == ConnectionMode.AUTO -> "warp" to (
-                    if (vpn.status == Status.CONNECTING && autoStep.isNotEmpty()) {
-                        stringResource(R.string.auto_trying, stepName(autoStep))
-                    } else {
-                        stringResource(R.string.auto_hint_short)
-                    }
-                )
-                settings.mode == ConnectionMode.XRAY -> "warp" to (
-                    settings.xrayConfigs.firstOrNull { it.link == settings.xrayPick }?.name
-                        ?: stringResource(R.string.xray_best_count, settings.xrayConfigs.size)
-                )
-                settings.mode == ConnectionMode.PSIPHON -> "warp" to (
-                    settings.psiphonRegion.takeIf { it.isNotEmpty() }?.let { Countries.label(context, it, "", it) }
-                        ?: stringResource(R.string.psiphon_best)
-                )
-                settings.mode == ConnectionMode.TOR -> "warp" to stringResource(R.string.mode_tor) + (if (settings.torOverMasque) " · MASQUE" else "")
-                settings.mode == ConnectionMode.DNSTT -> "warp" to settings.dnsttDomain.ifEmpty { stringResource(R.string.not_set_up) }
-                settings.mode == ConnectionMode.SSH -> "warp" to settings.sshHost.ifEmpty { stringResource(R.string.not_set_up) }
-                settings.mode == ConnectionMode.MASQUE -> "warp" to stringResource(R.string.mode_masque) + " · " + settings.masqueSni
-                !firefox -> "warp" to (settings.warpEndpoint.ifEmpty { stringResource(R.string.warp_fastest) })
-                settings.mozFastest -> "" to stringResource(if (finding) R.string.status_finding_fastest else R.string.moz_fastest_choice)
-                settings.mozLocation.isEmpty() -> "" to stringResource(R.string.moz_recommended)
-                else -> {
-                    val loc = locations.firstOrNull { it.code.equals(settings.mozLocation, ignoreCase = true) }
-                    settings.mozLocation to Countries.label(context, settings.mozLocation, loc?.city.orEmpty(), settings.mozLocationName)
-                }
-            }
-            GlassCard {
+            val top: @Composable () -> Unit = {
+                // Large title, iOS style. Settings are in the bar below.
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onServers)
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 14.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AnimatedContent(code, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "flag") { c ->
-                        when {
-                            !firefox -> Sym(Ic.bolt, tint = MaterialTheme.colorScheme.primary, size = 32.dp)
-                            c.isEmpty() && settings.mozFastest -> Sym(Ic.bolt, tint = Brand.Amber, size = 32.dp)
-                            c.isEmpty() -> Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = 32.dp)
-                            else -> Flag(c, size = 32.dp)
+                    Image(painterResource(R.drawable.logo), null, Modifier.size(if (compact) 28.dp else 34.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        stringResource(R.string.app_name),
+                        style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
+                GlassPill(stringResource(R.string.mode_title), modeName, onClick = { modesOpen = true })
+                AnimatedVisibility(firefox && strictDns, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    Column {
+                        Spacer(Modifier.height(gap))
+                        Hint(Ic.warning, stringResource(R.string.private_dns_hint), stringResource(R.string.open_settings), maxLines = 2) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
                         }
                     }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            stringResource(
-                                when {
-                                    firefox -> R.string.location
-                                    settings.mode.stream -> R.string.mode_settings
-                                    else -> R.string.warp_servers
-                                },
-                            ),
-                            style = MaterialTheme.typography.labelMedium, color = extra.muted,
-                        )
-                        AnimatedContent(
-                            label,
-                            transitionSpec = {
-                                (slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 2 } + fadeIn(tween(220))) togetherWith
-                                    (slideOutVertically(tween(160)) { -it / 2 } + fadeOut(tween(120)))
-                            },
-                            label = "location",
-                        ) { l -> Text(l, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    }
-                    Sym(Ic.chevron, tint = extra.muted, size = 20.dp)
                 }
             }
 
-            ExitChip(vm)
-
-            Spacer(Modifier.height(12.dp))
-            AnimatedVisibility(
-                vpn.status == Status.CONNECTED,
-                enter = slideInVertically(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow)) { it / 3 } + fadeIn(),
-                exit = slideOutVertically { it / 3 } + fadeOut(),
-            ) { Stats(vpnState) }
-
-            if (!firefox && warpPlus) {
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.warp_plus), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
+            val button: @Composable (Modifier) -> Unit = { mod ->
+                // The button is as large as the space allows, up to 260 dp.
+                BoxWithConstraints(mod.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    val statusSpace = if (compact) 50.dp else 62.dp
+                    val size = minOf(maxHeight - statusSpace - 8.dp, maxWidth * 0.8f, 260.dp).coerceAtLeast(84.dp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        ConnectButton(phase = phase, label = buttonLabel, onClick = onToggle, size = size)
+                        StatusLine(vpn, finding, compact)
+                    }
+                }
             }
-            // Room for the floating bar.
-            Spacer(Modifier.height(130.dp))
+
+            val bottom: @Composable () -> Unit = {
+                AnimatedVisibility(vpn.errorRes != 0, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    Column {
+                        Hint(
+                            Ic.warning,
+                            if (vpn.errorRes != 0) stringResource(vpn.errorRes) + (if (vpn.errorDetail.isNotBlank()) "\n" + vpn.errorDetail else "") else "",
+                            stringResource(R.string.dismiss),
+                            maxLines = if (compact) 2 else 3,
+                        ) { vm.clearError() }
+                        Spacer(Modifier.height(gap))
+                    }
+                }
+                if (showSignIn) {
+                    SignInCard(coreError, compact, onSignIn)
+                    Spacer(Modifier.height(gap))
+                }
+                ServerCard(code, label, firefox, settings.mozFastest, settings.mode.stream, compact, onServers)
+                ExitChip(vm, compact)
+                AnimatedVisibility(
+                    vpn.status == Status.CONNECTED,
+                    enter = slideInVertically(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow)) { it / 3 } + fadeIn(),
+                    exit = slideOutVertically { it / 3 } + fadeOut(),
+                ) {
+                    Column {
+                        Spacer(Modifier.height(gap))
+                        Stats(vpnState, compact)
+                    }
+                }
+                if (!firefox && warpPlus) {
+                    Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+                    Text(
+                        stringResource(R.string.warp_plus), style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.tertiary, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            if (wide) {
+                // Landscape or a short window: the button beside the rest.
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    button(Modifier.weight(1f).fillMaxHeight())
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1.2f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                        top()
+                        Spacer(Modifier.height(gap))
+                        bottom()
+                    }
+                }
+            } else {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    top()
+                    button(Modifier.weight(1f).padding(vertical = if (compact) 4.dp else 8.dp))
+                    bottom()
+                }
+            }
         }
 
-        FadeEdge()
-
-        // The actions live where the thumb is: a floating glass bar.
+        // The actions live where the thumb is: a floating glass bar. It is
+        // the one way into settings.
         val tabs = listOf(
             TabItem(Ic.bolt, stringResource(R.string.mode_title)),
             TabItem(Ic.servers, stringResource(R.string.servers)),
@@ -318,17 +320,79 @@ fun HomeScreen(
     }
 }
 
-// Where the traffic leaves from while connected: the flag, the country in
-// the app's language and the public address, asked through the VPN. A long
-// press copies the address; after a failure a tap asks again.
+// Height below which Home uses its compact sizes (a 720x1600 phone with
+// three-button navigation has about 640 dp here).
+private val COMPACT_HEIGHT = 680.dp
+
+// Height below which a window wider than tall puts the button beside the rest.
+private val WIDE_MAX_HEIGHT = 520.dp
+
 @Composable
-private fun ExitChip(vm: MainViewModel) {
+private fun ServerCard(
+    code: String,
+    label: String,
+    firefox: Boolean,
+    mozFastest: Boolean,
+    stream: Boolean,
+    compact: Boolean,
+    onServers: () -> Unit,
+) {
+    val extra = LocalExtra.current
+    val iconSize = if (compact) 26.dp else 32.dp
+    GlassCard {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onServers)
+                .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 10.dp else 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AnimatedContent(code, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "flag") { c ->
+                when {
+                    !firefox -> Sym(Ic.bolt, tint = MaterialTheme.colorScheme.primary, size = iconSize)
+                    c.isEmpty() && mozFastest -> Sym(Ic.bolt, tint = Brand.Amber, size = iconSize)
+                    c.isEmpty() -> Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = iconSize)
+                    else -> Flag(c, size = iconSize)
+                }
+            }
+            Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(
+                        when {
+                            firefox -> R.string.location
+                            stream -> R.string.mode_settings
+                            else -> R.string.warp_servers
+                        },
+                    ),
+                    style = MaterialTheme.typography.labelMedium, color = extra.muted, maxLines = 1,
+                )
+                AnimatedContent(
+                    label,
+                    transitionSpec = {
+                        (slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 2 } + fadeIn(tween(220))) togetherWith
+                            (slideOutVertically(tween(160)) { -it / 2 } + fadeOut(tween(120)))
+                    },
+                    label = "location",
+                ) { l -> Text(l, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            Sym(Ic.chevron, tint = extra.muted, size = 20.dp)
+        }
+    }
+}
+
+// The address chip: while connected, where the traffic leaves the VPN;
+// while disconnected, the phone's own address, marked as such. It is
+// always there (no space jumps): a shimmer while asked, a tap to try again
+// after a failure, and a long press copies the address.
+@Composable
+private fun ExitChip(vm: MainViewModel, compact: Boolean) {
     val exit by vm.exit.collectAsStateWithLifecycle()
     val effects = LocalEffects.current
     val shown = exit != ExitUi.Hidden
     // The last thing shown stays while the chip leaves (a plain holder: no
     // state written during composition).
-    val held = remember { arrayOf<ExitUi>(ExitUi.Loading) }
+    val held = remember { arrayOf<ExitUi>(ExitUi.Loading(false)) }
     if (shown) held[0] = exit
     val last = if (shown) exit else held[0]
     AnimatedVisibility(
@@ -337,16 +401,16 @@ private fun ExitChip(vm: MainViewModel) {
         exit = if (effects.motion) shrinkVertically(tween(180)) + fadeOut(tween(150)) else ExitTransition.None,
     ) {
         Column {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                ExitPill(last, onRetry = vm::retryExit)
+                ExitPill(last, compact, onRetry = vm::retryExit)
             }
         }
     }
 }
 
 @Composable
-private fun ExitPill(state: ExitUi, onRetry: () -> Unit) {
+private fun ExitPill(state: ExitUi, compact: Boolean, onRetry: () -> Unit) {
     val context = LocalContext.current
     val extra = LocalExtra.current
     val effects = LocalEffects.current
@@ -355,12 +419,15 @@ private fun ExitPill(state: ExitUi, onRetry: () -> Unit) {
     val label = stringResource(R.string.exit_ip)
     val shape = RoundedCornerShape(50)
     val ready = state as? ExitUi.Ready
+    val failed = state is ExitUi.Failed
+    val retryLabel = stringResource(R.string.exit_ip_retry)
     Row(
         Modifier
             .glass(shape, extra.dark)
             .clip(shape)
             .combinedClickable(
-                onClick = { if (state == ExitUi.Failed) onRetry() },
+                onClick = { if (failed) onRetry() },
+                onClickLabel = if (failed) retryLabel else null,
                 onLongClick = {
                     if (ready != null) {
                         Haptics.confirm(haptics)
@@ -372,37 +439,57 @@ private fun ExitPill(state: ExitUi, onRetry: () -> Unit) {
                 },
                 onLongClickLabel = stringResource(R.string.exit_ip_copy),
             )
-            .padding(horizontal = 16.dp, vertical = 9.dp)
+            .heightIn(min = if (compact) 34.dp else 38.dp)
+            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 6.dp else 9.dp)
             .animateContentSize(if (effects.motion) spring(stiffness = Spring.StiffnessMediumLow) else snap()),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (state) {
             is ExitUi.Ready -> {
-                val flag = Countries.emoji(state.country)
-                if (flag.isNotEmpty()) {
-                    Text(flag, style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.width(8.dp))
-                } else {
-                    Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = 18.dp)
-                    Spacer(Modifier.width(8.dp))
+                if (state.direct) {
+                    Sym(Ic.warning, tint = Brand.Amber, size = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        stringResource(R.string.exit_direct), style = MaterialTheme.typography.labelLarge, color = Brand.Amber,
+                        maxLines = 1,
+                    )
+                    Text("  ·  ", style = MaterialTheme.typography.labelLarge, color = extra.muted)
+                }
+                val flag = Countries.flag(state.country)
+                val emoji = if (flag == null) Countries.emoji(state.country) else ""
+                when {
+                    flag != null -> {
+                        Flag(state.country, size = 18.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    emoji.isNotEmpty() -> {
+                        Text(emoji, style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    !state.direct -> {
+                        Sym(Ic.globe, tint = MaterialTheme.colorScheme.primary, size = 18.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
                 }
                 if (state.country.isNotEmpty()) {
+                    val country = Countries.anyName(context, state.country)
+                    val place = if (state.city.isNotEmpty()) stringResource(R.string.city_country, country, state.city) else country
                     Text(
-                        Countries.anyName(context, state.country), style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp),
+                        place, style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (state.direct) 110.dp else 170.dp),
                     )
                     Text("  ·  ", style = MaterialTheme.typography.labelLarge, color = extra.muted)
                 }
                 // An address reads left to right in Persian too.
                 Text(
                     "\u2066${state.ip}\u2069", style = MaterialTheme.typography.labelLarge, color = extra.muted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    maxLines = 1, softWrap = false,
                 )
             }
-            ExitUi.Failed -> {
+            is ExitUi.Failed -> {
                 Sym(Ic.refresh, tint = extra.muted, size = 16.dp)
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.exit_ip_failed), style = MaterialTheme.typography.labelLarge, color = extra.muted)
+                Text(stringResource(R.string.exit_ip_failed), style = MaterialTheme.typography.labelLarge, color = extra.muted, maxLines = 1)
             }
             else -> {
                 Sym(Ic.globe, tint = extra.muted, size = 16.dp)
@@ -444,7 +531,7 @@ private fun ExitShimmer(animate: Boolean) {
 }
 
 @Composable
-private fun StatusLine(vpn: UiState, finding: Boolean) {
+private fun StatusLine(vpn: UiState, finding: Boolean, compact: Boolean) {
     val text = if (finding) stringResource(R.string.status_finding_fastest) else when (vpn.status) {
         Status.DISCONNECTED -> stringResource(R.string.status_tap_to_connect)
         Status.STARTING -> stringResource(R.string.status_starting_engine)
@@ -462,8 +549,9 @@ private fun StatusLine(vpn: UiState, finding: Boolean) {
         label = "status",
     ) {
         Text(
-            it, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
+            it, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
             color = if (vpn.status == Status.CONNECTED) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -476,7 +564,8 @@ private fun StatusLine(vpn: UiState, finding: Boolean) {
             }
         }
         RollingText(
-            Format.duration(now - vpn.connectedSince), style = MaterialTheme.typography.bodyMedium,
+            Format.duration(now - vpn.connectedSince),
+            style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
             color = LocalExtra.current.muted,
         )
     }
@@ -485,29 +574,30 @@ private fun StatusLine(vpn: UiState, finding: Boolean) {
 // The live figures: they change every second, and only this recomposes
 // for them; each number rolls to its new value.
 @Composable
-private fun Stats(state: State<UiState>) {
+private fun Stats(state: State<UiState>, compact: Boolean) {
     val vpn = state.value
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Stat(Ic.down, stringResource(R.string.download), Format.speed(vpn.downSpeed), Format.bytes(vpn.downTotal), MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
-        Stat(Ic.up, stringResource(R.string.upload), Format.speed(vpn.upSpeed), Format.bytes(vpn.upTotal), MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)) {
+        val mod = Modifier.weight(1f)
+        Stat(Ic.down, stringResource(R.string.download), Format.speed(vpn.downSpeed), Format.bytes(vpn.downTotal), MaterialTheme.colorScheme.tertiary, compact, mod)
+        Stat(Ic.up, stringResource(R.string.upload), Format.speed(vpn.upSpeed), Format.bytes(vpn.upTotal), MaterialTheme.colorScheme.secondary, compact, mod)
         Stat(
             Ic.signal, stringResource(R.string.ping),
             if (vpn.pingMs > 0) stringResource(R.string.ms, vpn.pingMs.toInt()) else "-", "",
-            MaterialTheme.colorScheme.primary, Modifier.weight(1f),
+            MaterialTheme.colorScheme.primary, compact, mod,
         )
     }
 }
 
 @Composable
-private fun Stat(@DrawableRes icon: Int, title: String, value: String, total: String, tint: Color, modifier: Modifier) {
+private fun Stat(@DrawableRes icon: Int, title: String, value: String, total: String, tint: Color, compact: Boolean, modifier: Modifier) {
     GlassCard(modifier) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(if (compact) 10.dp else 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Sym(icon, tint = tint, size = 18.dp)
                 Spacer(Modifier.width(4.dp))
                 Text(title, style = MaterialTheme.typography.labelMedium, color = LocalExtra.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
             RollingText(value, style = MaterialTheme.typography.titleSmall)
             if (total.isNotEmpty()) {
                 RollingText(total, style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted)
@@ -517,9 +607,9 @@ private fun Stat(@DrawableRes icon: Int, title: String, value: String, total: St
 }
 
 @Composable
-private fun SignInCard(coreError: String, onSignIn: () -> Unit) {
+private fun SignInCard(coreError: String, compact: Boolean, onSignIn: () -> Unit) {
     GlassCard {
-        Column(Modifier.padding(18.dp)) {
+        Column(Modifier.padding(if (compact) 12.dp else 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Sym(Ic.account, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(10.dp))
@@ -529,9 +619,10 @@ private fun SignInCard(coreError: String, onSignIn: () -> Unit) {
             Text(
                 coreError.ifEmpty { stringResource(R.string.sign_in_needed_body) },
                 style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted,
+                maxLines = if (compact) 2 else 4, overflow = TextOverflow.Ellipsis,
             )
             if (coreError.isEmpty()) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
                 Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sign_in)) }
             } else {
                 TextButton(onClick = onSignIn) { Text(stringResource(R.string.sign_in)) }

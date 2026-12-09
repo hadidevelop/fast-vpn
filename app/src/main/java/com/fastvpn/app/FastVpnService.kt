@@ -258,10 +258,20 @@ class FastVpnService : VpnService() {
             when (st.state) {
                 "connected" -> {
                     if (sessionStart == 0L) sessionStart = SystemClock.elapsedRealtime()
-                    if (!named || tick % 15 == 0 || VpnState.state.value.status != Status.CONNECTED) {
-                        val (name, code) = locationName(st.mode, st.auto)
+                    val cur = VpnState.state.value
+                    if (!named || tick % 15 == 0 || cur.status != Status.CONNECTED) {
+                        // A failed read keeps the name already shown.
+                        val got = locationName(st.mode, st.auto)
+                        val (name, code) = got
+                            ?: (cur.server.ifEmpty { getString(R.string.status_connected) } to cur.serverCode)
                         VpnState.connected(name, code, sessionStart)
-                        named = true
+                        // The core moved to another country by itself (a
+                        // stream path that reconnected elsewhere): the
+                        // address shown on Home is asked again.
+                        if (named && code.isNotEmpty() && cur.serverCode.isNotEmpty() && !code.equals(cur.serverCode, ignoreCase = true)) {
+                            VpnState.exitChanged()
+                        }
+                        if (got != null) named = true
                     }
                     updateNotification(
                         getString(R.string.notif_speed, Format.speed(st.down), Format.speed(st.up)),
@@ -295,7 +305,8 @@ class FastVpnService : VpnService() {
 
     // The place the traffic leaves from: the country in the phone's language,
     // and the city only when the server names one.
-    private suspend fun locationName(mode: String, auto: Boolean): Pair<String, String> {
+    // Null when the core could not be asked.
+    private suspend fun locationName(mode: String, auto: Boolean): Pair<String, String>? {
         val prefix = if (auto) getString(R.string.mode_auto) + " · " else ""
         if (mode == "warp") {
             val w = runCatching { EngineCore.warp() }.getOrNull()
@@ -324,8 +335,10 @@ class FastVpnService : VpnService() {
             val city = proxy?.optString("city_name").orEmpty().ifEmpty { exit?.optString("city").orEmpty() }
             val fallback = proxy?.optString("country_name").orEmpty().ifEmpty { getString(R.string.mozilla_servers) }
             Countries.label(this, code, city, fallback) to code.lowercase()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            getString(R.string.mozilla_servers) to ""
+            null
         }
     }
 
