@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/armanlife/arman-vpn-client/core/internal/masque"
@@ -67,7 +68,10 @@ type outerHop struct {
 }
 
 // tunnelDial connects to host:port through a WARP or MASQUE tunnel,
-// looking a name up first (the tunnel takes addresses only).
+// looking a name up first (the tunnel takes addresses only). The name is
+// asked of Cloudflare's resolver through the tunnel itself (DNS over TCP
+// inside the encrypted tunnel), never of the phone's network: the ISP
+// does not see which server the inner mode goes to.
 func tunnelDial(ctx context.Context, t tunnelDialer, target string) (net.Conn, error) {
 	if t == nil {
 		return nil, errTunnelDown
@@ -83,7 +87,7 @@ func tunnelDial(ctx context.Context, t tunnelDialer, target string) (net.Conn, e
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return t.DialTCP(ctx, netip.AddrPortFrom(ip.Unmap(), uint16(port)))
 	}
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	addrs, err := tunnelResolver(t).LookupNetIP(ctx, "ip", host)
 	if err != nil {
 		return nil, err
 	}
@@ -241,3 +245,38 @@ func (s *vpnSession) openChain(ctx context.Context, inner, outer string, req tun
 	}
 	return p, nil
 }
+
+// tunnelDNS are the resolvers asked through a tunnel, in turn.
+var tunnelDNS = []netip.AddrPort{
+	netip.MustParseAddrPort("1.1.1.1:53"),
+	netip.MustParseAddrPort("1.0.0.1:53"),
+}
+
+// tunnelDNSNext picks the next of tunnelDNS for each attempt.
+var tunnelDNSNext atomic.Uint32
+
+// tunnelResolver looks names up through t: Go's own resolver, each query
+// sent over TCP to a resolver reached through the tunnel. The address the
+// resolver would dial (from resolv.conf, which Android does not have) is
+// ignored.
+func tunnelResolver(t tunnelDialer) *net.Resolver {
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			i := int(tunnelDNSNext.Add(1)-1) % len(tunnelDNS)
+			dctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			c, err := t.DialTCP(dctx, tunnelDNS[i])
+			if err != nil {
+				return nil, err
+			}
+			// A stream, not a PacketConn: the resolver frames the
+			// queries for TCP.
+			return streamOnly{c}, nil
+		},
+	}
+}
+
+// streamOnly hides any PacketConn methods, so the resolver always speaks
+// DNS over TCP on it.
+type streamOnly struct{ net.Conn }

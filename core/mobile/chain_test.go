@@ -3,9 +3,14 @@ package mobile
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
+	"sync"
 	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestChainMatrix(t *testing.T) {
@@ -45,5 +50,85 @@ func TestTunnelDialAddress(t *testing.T) {
 	}
 	if _, err := tunnelDial(context.Background(), nil, "1.2.3.4:1"); !errors.Is(err, errTunnelDown) {
 		t.Fatalf("nil tunnel: %v", err)
+	}
+}
+
+// dnsTunnel answers DNS over TCP at the tunnel's resolver address with
+// one A record, and records every address dialed.
+type dnsTunnel struct {
+	mu     sync.Mutex
+	dialed []netip.AddrPort
+}
+
+func (d *dnsTunnel) DialTCP(_ context.Context, dst netip.AddrPort) (net.Conn, error) {
+	d.mu.Lock()
+	d.dialed = append(d.dialed, dst)
+	d.mu.Unlock()
+	if dst.Port() != 53 {
+		return nil, errors.New("fake: not a resolver")
+	}
+	a, b := net.Pipe()
+	go serveFakeDNS(b)
+	return a, nil
+}
+func (d *dnsTunnel) DialUDP(netip.AddrPort) (net.Conn, error) { return nil, errors.New("fake") }
+
+func serveFakeDNS(c net.Conn) {
+	defer c.Close()
+	for {
+		var l [2]byte
+		if _, err := io.ReadFull(c, l[:]); err != nil {
+			return
+		}
+		q := make([]byte, int(l[0])<<8|int(l[1]))
+		if _, err := io.ReadFull(c, q); err != nil {
+			return
+		}
+		var p dnsmessage.Parser
+		h, err := p.Start(q)
+		if err != nil {
+			return
+		}
+		qs, err := p.AllQuestions()
+		if err != nil || len(qs) == 0 {
+			return
+		}
+		bld := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: h.ID, Response: true, RecursionAvailable: true})
+		_ = bld.StartQuestions()
+		_ = bld.Question(qs[0])
+		_ = bld.StartAnswers()
+		if qs[0].Type == dnsmessage.TypeA {
+			_ = bld.AResource(dnsmessage.ResourceHeader{Name: qs[0].Name, Class: dnsmessage.ClassINET, TTL: 60}, dnsmessage.AResource{A: [4]byte{192, 0, 2, 7}})
+		}
+		out, _ := bld.Finish()
+		if _, err := c.Write(append([]byte{byte(len(out) >> 8), byte(len(out))}, out...)); err != nil {
+			return
+		}
+	}
+}
+
+// A name in a chain is looked up through the tunnel, never the phone's
+// resolver, and the server is then dialed at the answer.
+func TestTunnelDialResolvesThroughTunnel(t *testing.T) {
+	d := &dnsTunnel{}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := tunnelDial(ctx, d, "server.example.com:443")
+	if err == nil {
+		t.Fatal("the fake server dial should fail")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sawDNS, sawServer := false, false
+	for _, a := range d.dialed {
+		switch {
+		case a.Port() == 53 && (a.Addr() == netip.MustParseAddr("1.1.1.1") || a.Addr() == netip.MustParseAddr("1.0.0.1")):
+			sawDNS = true
+		case a.String() == "192.0.2.7:443":
+			sawServer = true
+		}
+	}
+	if !sawDNS || !sawServer {
+		t.Fatalf("dialed %v", d.dialed)
 	}
 }

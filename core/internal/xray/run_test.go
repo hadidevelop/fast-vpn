@@ -51,3 +51,17 @@ func TestFetchHTTPSOnly(t *testing.T) {
 		t.Fatal("a cleartext subscription was fetched")
 	}
 }
+
+// In a chain the server's name is not looked up on the phone: it stays a
+// name for the outer hop to resolve through its tunnel.
+func TestChainKeepsServerName(t *testing.T) {
+	c, err := Parse(`{"protocol":"vless","settings":{"vnext":[{"address":"server.example.com","port":443,"users":[{"id":"0b1f8a5e-1111-2222-3333-444455556666"}]}]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := resolve(context.Background(), c, true)
+	addr := o["settings"].(map[string]any)["vnext"].([]any)[0].(map[string]any)["address"]
+	if addr != "server.example.com" {
+		t.Fatalf("name replaced: %v", addr)
+	}
+}

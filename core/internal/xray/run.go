@@ -81,11 +81,15 @@ func sanitize(o map[string]any) {
 // resolve puts the server's address in place of its name, looked up
 // here: Xray's own lookups use a resolver Android does not have. The
 // name stays as the TLS name and HTTP host when the link set none.
-func resolve(ctx context.Context, c Config) map[string]any {
+//
+// With remote set (a chain's upstream carries the connection) the name is
+// left alone: the upstream resolves it through the outer hop, so the
+// phone's own DNS never sees which server is used.
+func resolve(ctx context.Context, c Config, remote bool) map[string]any {
 	var o map[string]any
 	b, _ := json.Marshal(c.Outbound)
 	_ = json.Unmarshal(b, &o)
-	if _, err := netip.ParseAddr(c.Address); err == nil {
+	if _, err := netip.ParseAddr(c.Address); err == nil || remote {
 		return o
 	}
 	lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -139,7 +143,7 @@ func configJSON(ctx context.Context, cs []Config, ports []int, user, pass string
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			outs[i] = resolve(ctx, cs[i])
+			outs[i] = resolve(ctx, cs[i], opt.Upstream != nil)
 		}(i)
 	}
 	wg.Wait()

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -95,8 +96,12 @@ func (c *Client) Start(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
+	// Tor's SOCKS port is a unix socket in a private folder: other apps on
+	// the phone (other users) cannot reach it, as they could a loopback
+	// TCP port, so nothing but the core can go through Tor.
+	sockPath := socketPath(dir)
 	torrc := filepath.Join(dir, "torrc")
-	if err := os.WriteFile(torrc, []byte(buildTorrc(data, portFile, cookie, os.Getpid(), cfg, pts.addr)), 0o600); err != nil {
+	if err := os.WriteFile(torrc, []byte(buildTorrcWith(data, portFile, cookie, os.Getpid(), cfg, pts.addr, sockPath)), 0o600); err != nil {
 		pts.close()
 		return err
 	}
@@ -196,12 +201,45 @@ func (c *Client) Start(ctx context.Context, cfg Config) error {
 	return nil
 }
 
-// buildTorrc writes tor's configuration.
+// maxUnixPath is the longest path a unix socket address takes (sun_path
+// is 108 bytes with its NUL).
+const maxUnixPath = 100
+
+// socketPath makes dir/sock (0700, ours alone) and names tor's SOCKS
+// socket in it; "" when that is not possible (the path is too long or
+// the folder cannot be made private), and tor then listens on loopback.
+func socketPath(dir string) string {
+	sd := filepath.Join(dir, "sock")
+	p := filepath.Join(sd, "socks")
+	if len(p) > maxUnixPath {
+		return ""
+	}
+	if err := os.MkdirAll(sd, 0o700); err != nil {
+		return ""
+	}
+	if err := os.Chmod(sd, 0o700); err != nil {
+		return ""
+	}
+	_ = os.Remove(p)
+	return p
+}
+
+// buildTorrc writes tor's configuration with a loopback SOCKS port.
 func buildTorrc(data, portFile, cookie string, owner int, cfg Config, pts map[string]string) string {
+	return buildTorrcWith(data, portFile, cookie, owner, cfg, pts, "")
+}
+
+// buildTorrcWith writes tor's configuration; socket, when set, is the
+// unix socket tor's SOCKS port listens on instead of loopback TCP.
+func buildTorrcWith(data, portFile, cookie string, owner int, cfg Config, pts map[string]string, socket string) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line("DataDirectory %s", data)
-	line("SocksPort 127.0.0.1:auto")
+	if socket != "" {
+		line("SocksPort unix:%s", strconv.Quote(socket))
+	} else {
+		line("SocksPort 127.0.0.1:auto")
+	}
 	line("ControlPort 127.0.0.1:auto")
 	line("ControlPortWriteToFile %s", portFile)
 	line("CookieAuthentication 1")
@@ -268,7 +306,8 @@ func (c *Client) Dial(ctx context.Context, target string) (net.Conn, error) {
 	if addr == "" || !c.Running() {
 		return nil, errors.New("Tor is not connected")
 	}
-	d, err := proxy.SOCKS5("tcp", addr, nil, &net.Dialer{Timeout: 30 * time.Second})
+	network, at := socksNetwork(addr)
+	d, err := proxy.SOCKS5(network, at, nil, &net.Dialer{Timeout: 30 * time.Second})
 	if err != nil {
 		return nil, err
 	}
@@ -395,4 +434,13 @@ func socksHandshake(rw io.ReadWriter) (string, error) {
 		return "", err
 	}
 	return net.JoinHostPort(host, fmt.Sprint(int(p[0])<<8|int(p[1]))), nil
+}
+
+// socksNetwork splits tor's listener as GETINFO names it: "unix:/path" is
+// a unix socket, anything else a TCP address.
+func socksNetwork(addr string) (string, string) {
+	if p, ok := strings.CutPrefix(addr, "unix:"); ok {
+		return "unix", strings.Trim(p, "\"")
+	}
+	return "tcp", addr
 }

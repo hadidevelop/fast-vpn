@@ -3,6 +3,8 @@ package tor
 import (
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -134,5 +136,32 @@ func TestSocksHandshake(t *testing.T) {
 	c = &rw{r: bytes.NewReader([]byte{5, 1, 0, 5, 3, 0, 1, 1, 2, 3, 4, 0, 80})}
 	if _, err := socksHandshake(c); err == nil {
 		t.Error("UDP ASSOCIATE accepted")
+	}
+}
+
+// Tor's SOCKS port is a unix socket in a private folder when one can be
+// made, so other apps cannot use it; loopback TCP otherwise.
+func TestSocksUnixSocket(t *testing.T) {
+	dir := t.TempDir()
+	p := socketPath(dir)
+	if p == "" {
+		t.Skip("temp dir path too long for a unix socket")
+	}
+	st, err := os.Stat(filepath.Dir(p))
+	if err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("socket folder not private: %v %v", st, err)
+	}
+	rc := buildTorrcWith("/d", "/p", "/c", 1, Config{}, nil, p)
+	if !strings.Contains(rc, "SocksPort unix:\""+p+"\"") || strings.Contains(rc, "SocksPort 127.0.0.1") {
+		t.Fatalf("torrc: %s", rc)
+	}
+	if n, a := socksNetwork("unix:\"" + p + "\""); n != "unix" || a != p {
+		t.Fatalf("got %s %s", n, a)
+	}
+	if n, a := socksNetwork("127.0.0.1:9050"); n != "tcp" || a != "127.0.0.1:9050" {
+		t.Fatalf("got %s %s", n, a)
+	}
+	if socketPath("/" + strings.Repeat("x", 120)) != "" {
+		t.Fatal("too long a path accepted")
 	}
 }
