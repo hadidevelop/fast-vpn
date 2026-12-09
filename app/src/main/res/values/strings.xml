@@ -440,4 +440,23 @@
     <string name="chain_inner">حالت درونی (مقصد نهایی)</string>
     <string name="chain_outer">حالت بیرونی (مسیر رسیدن به سرور)</string>
     <string name="chain_note">حالت درونی سرورهایش را از راه حالت بیرونی می‌بیند. اتصال کندتر می‌شود. در Xray فقط انتقال‌های TCP (مثل TCP، WS، gRPC، XHTTP) از این راه کار می‌کنند. حالت Firefox در ترکیب نیست.</string>
+
+    <!-- 3.9.1: the network of the address on Home (Iran: the operator, never a city) -->
+    <string name="op_mci">همراه اول</string>
+    <string name="op_irancell">ایرانسل</string>
+    <string name="op_tci">مخابرات</string>
+    <string name="op_rightel">رایتل</string>
+    <string name="op_shatel">شاتل</string>
+    <string name="op_parsonline">پارس‌آنلاین</string>
+    <string name="op_asiatech">آسیاتک</string>
+    <string name="op_pishgaman">پیشگامان</string>
+    <string name="op_hiweb">های‌وب</string>
+    <string name="op_mobinnet">مبین‌نت</string>
+    <string name="op_afranet">افرانت</string>
+    <string name="op_respina">رسپینا</string>
+    <string name="op_fanava">فن‌آوا</string>
+    <string name="op_arvan">ابر آروان</string>
+    <string name="op_infra">زیرساخت</string>
+    <string name="exit_place_op">%1$s · %2$s</string>
+    <string name="open_choice">تغییر</string>
 </resources>

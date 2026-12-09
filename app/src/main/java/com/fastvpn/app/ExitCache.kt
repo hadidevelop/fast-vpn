@@ -20,6 +20,8 @@ object ExitCache {
         // The service that named the address (a host name).
         val source: String,
         val at: Long,
+        val org: String = "",
+        val asn: Int = 0,
     )
 
     private var prefs: SharedPreferences? = null
@@ -67,12 +69,12 @@ object ExitCache {
     }
 
     internal fun encode(e: Entry): String = JSONObject()
-        .put("ip", e.ip).put("country", e.country).put("city", e.city).put("source", e.source).put("at", e.at)
+        .put("ip", e.ip).put("country", e.country).put("city", e.city).put("source", e.source).put("at", e.at).put("org", e.org).put("asn", e.asn)
         .toString()
 
     internal fun decode(s: String): Entry? = runCatching {
         val j = JSONObject(s)
-        Entry(j.getString("ip"), j.optString("country"), j.optString("city"), j.optString("source"), j.optLong("at"))
+        Entry(j.getString("ip"), j.optString("country"), j.optString("city"), j.optString("source"), j.optLong("at"), j.optString("org"), j.optInt("asn"))
     }.getOrNull()?.takeIf { it.ip.isNotEmpty() }
 
     // The service's name as the user reads it.

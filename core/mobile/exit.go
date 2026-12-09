@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -85,6 +86,12 @@ type Exit struct {
 	IP      string `json:"ip"`
 	Country string `json:"country"`
 	City    string `json:"city,omitempty"`
+	// Org is the network that holds the address (its AS name, e.g.
+	// "Iran Cell Service and Communication Company"), ASN its number.
+	// Home names the operator from them; Iranian cities from geolocation
+	// are often wrong, so the app shows the operator instead of a city.
+	Org    string `json:"org,omitempty"`
+	ASN    int    `json:"asn,omitempty"`
 	Source  string `json:"source"`
 	MS      int64  `json:"ms"`
 	Direct  bool   `json:"direct,omitempty"`
@@ -205,21 +212,23 @@ func lookupExitFrom(ctx context.Context, dial exitDialer, sources []exitSource) 
 			switch {
 			case best == nil:
 				e := a.e
-				if e.City != "" {
+				if e.Org != "" {
 					return finish(e), nil
 				}
 				best = &e
 				wait = time.After(exitCityWait)
-			case sameAddr(best.IP, a.e.IP) && a.e.City != "":
-				// Same address, now with a city.
-				e := *best
-				e.City = a.e.City
-				if e.Country == "" {
-					e.Country = a.e.Country
+			case sameAddr(best.IP, a.e.IP):
+				// Same address: fill in what the first answer lacked.
+				if best.Country == "" {
+					best.Country = a.e.Country
 				}
-				return finish(e), nil
-			case best.Country == "" && a.e.Country != "" && sameAddr(best.IP, a.e.IP):
-				best.Country = a.e.Country
+				if best.City == "" {
+					best.City = a.e.City
+				}
+				if best.Org == "" && a.e.Org != "" {
+					best.Org, best.ASN = a.e.Org, a.e.ASN
+					return finish(*best), nil
+				}
 			}
 		case <-wait:
 			return finish(*best), nil
@@ -329,24 +338,60 @@ func parseTrace(b []byte) (Exit, error) {
 // "city"}), ipinfo.io ({"ip", "country": code, "city"}), ipwho.is
 // ({"success", "ip", "country_code", "city"}) and geojs.
 func parseGeoJSON(b []byte) (Exit, error) {
-	var g struct {
-		IP          string `json:"ip"`
-		Country     string `json:"country"`
-		CountryCode string `json:"country_code"`
-		City        string `json:"city"`
-		Success     *bool  `json:"success"`
-	}
+	var g map[string]any
 	if err := json.Unmarshal(b, &g); err != nil {
 		return Exit{}, err
 	}
-	if g.Success != nil && !*g.Success {
+	if v, ok := g["success"].(bool); ok && !v {
 		return Exit{}, errors.New("the source failed")
 	}
-	cc := g.CountryCode
-	if cc == "" && len(strings.TrimSpace(g.Country)) == 2 {
-		cc = g.Country
+	str := func(m map[string]any, k string) string { s, _ := m[k].(string); return strings.TrimSpace(s) }
+	num := func(m map[string]any, k string) int {
+		switch v := m[k].(type) {
+		case float64:
+			return int(v)
+		case string:
+			n, _ := strconv.Atoi(strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(v)), "AS"))
+			return n
+		}
+		return 0
 	}
-	return checkExit(Exit{IP: g.IP, Country: cc, City: g.City})
+	cc := str(g, "country_code")
+	if cc == "" && len(str(g, "country")) == 2 {
+		cc = str(g, "country")
+	}
+	e := Exit{IP: str(g, "ip"), Country: cc, City: str(g, "city")}
+	// The network: ip.sb ("asn", "asn_organization", "isp", "organization"),
+	// ipinfo.io ("org": "AS44244 Iran Cell ..."), ipwho.is ("connection":
+	// {"asn", "org", "isp"}), geojs ("asn", "organization_name").
+	e.ASN = num(g, "asn")
+	for _, k := range []string{"asn_organization", "organization_name", "isp", "organization", "org"} {
+		if v := str(g, k); v != "" {
+			e.Org = v
+			break
+		}
+	}
+	if c, ok := g["connection"].(map[string]any); ok {
+		if e.ASN == 0 {
+			e.ASN = num(c, "asn")
+		}
+		if e.Org == "" {
+			e.Org = str(c, "org")
+		}
+		if e.Org == "" {
+			e.Org = str(c, "isp")
+		}
+	}
+	// "AS44244 Iran Cell ..." carries its number in front.
+	if f := strings.Fields(e.Org); len(f) > 1 && len(f[0]) > 2 && strings.EqualFold(f[0][:2], "AS") {
+		if n, err := strconv.Atoi(f[0][2:]); err == nil {
+			if e.ASN == 0 {
+				e.ASN = n
+			}
+			e.Org = strings.Join(f[1:], " ")
+		}
+	}
+	return checkExit(e)
 }
 
 // checkExit keeps an answer only with a public unicast address; the country
@@ -368,6 +413,10 @@ func checkExit(e Exit) (Exit, error) {
 	}
 	e.Country = c
 	e.City = cleanCity(e.City)
+	e.Org = cleanOrg(e.Org)
+	if e.ASN < 0 {
+		e.ASN = 0
+	}
 	return e, nil
 }
 
@@ -397,6 +446,21 @@ func cleanCity(s string) string {
 			return ""
 		}
 		if !(unicode.IsLetter(r) || unicode.IsMark(r) || r == ' ' || r == '-' || r == '\'' || r == '.' || r == '(' || r == ')' || r == ',') {
+			return ""
+		}
+	}
+	return s
+}
+
+// cleanOrg keeps a network name of printable text without markup, at most
+// 80 runes; anything else is dropped.
+func cleanOrg(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" || len([]rune(s)) > 80 {
+		return ""
+	}
+	for _, r := range s {
+		if !unicode.IsPrint(r) || strings.ContainsRune("<>{}\\`\"", r) {
 			return ""
 		}
 	}

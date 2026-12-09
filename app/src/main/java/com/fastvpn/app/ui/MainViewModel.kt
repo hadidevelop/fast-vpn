@@ -18,6 +18,7 @@ import com.fastvpn.app.EngineCore
 import com.fastvpn.app.EngineErrors
 import com.fastvpn.app.ExitCache
 import com.fastvpn.app.ExitInfo
+import com.fastvpn.app.ExitParse
 import com.fastvpn.app.IpCheck
 import com.fastvpn.app.LeakTest
 import com.fastvpn.app.Fastest
@@ -79,6 +80,10 @@ sealed interface ExitUi {
         val direct: Boolean,
         val source: String = "",
         val cached: Boolean = false,
+        // The network (AS name and number): Home names the operator from
+        // it instead of a city.
+        val org: String = "",
+        val asn: Int = 0,
     ) : ExitUi
     data class Failed(val direct: Boolean) : ExitUi
 }
@@ -233,7 +238,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                         runCatching { ExitCache.find(app, ExitCache.key(key.direct, key.mode, vpn.value.server)) }.getOrNull()
                     }
                     _exit.value = cached?.let {
-                        ExitUi.Ready(it.ip, it.country, it.city, key.direct, it.source, cached = true)
+                        ExitUi.Ready(it.ip, it.country, it.city, key.direct, it.source, cached = true, org = it.org, asn = it.asn)
                     } ?: ExitUi.Loading(key.direct)
                 }
                 lastExitSince = key.since
@@ -248,7 +253,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     // The core asks through the VPN in every mode (or directly
                     // with it off).
                     got = try {
-                        EngineCore.exit(key.direct, key.cloudflareOnly).also { AppExitLookup.log("core: ${it.ip} ${it.country} ${it.city}") }
+                        EngineCore.exit(key.direct, key.cloudflareOnly).also { AppExitLookup.log("core: ${it.ip} ${it.country} AS${it.asn}") }
                             .takeIf { ExitCheck.validIp(it.ip) }
                     } catch (e: CancellationException) {
                         throw e
@@ -276,7 +281,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (key.direct) lastDirectAt = android.os.SystemClock.elapsedRealtime()
                 val shownBefore = _exit.value
                 _exit.value = got?.let {
-                    ExitUi.Ready(it.ip, ExitCheck.country(it.country), ExitCheck.city(it.city), key.direct, it.source)
+                    ExitUi.Ready(it.ip, ExitCheck.country(it.country), ExitCheck.city(it.city), key.direct, it.source, org = ExitParse.cleanOrg(it.org), asn = it.asn.coerceAtLeast(0))
                 } ?: when {
                     keep -> before
                     // The last known address stays, still marked as such.
@@ -290,7 +295,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     val name = ExitCache.key(key.direct, key.mode, vpn.value.server)
                     withContext(Dispatchers.IO + NonCancellable) {
                         if (settings.value.ipCheck != IpCheck.OFF) {
-                            ExitCache.put(app, name, ExitCache.Entry(ready.ip, ready.country, ready.city, ready.source, System.currentTimeMillis()))
+                            ExitCache.put(app, name, ExitCache.Entry(ready.ip, ready.country, ready.city, ready.source, System.currentTimeMillis(), ready.org, ready.asn))
                         }
                     }
                 }

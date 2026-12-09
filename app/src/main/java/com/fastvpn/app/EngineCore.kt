@@ -78,6 +78,10 @@ data class ExitInfo(
     val direct: Boolean = false,
     // The service that named the address (its host name).
     val source: String = "",
+    // The network that holds the address (AS name and number), for the
+    // operator Home shows; empty/0 when no source named it.
+    val org: String = "",
+    val asn: Int = 0,
 )
 
 // What the leak test found through the VPN (GET /api/mobile/leak): each
@@ -729,7 +733,7 @@ object EngineCore {
         val q = listOfNotNull("direct=1".takeIf { direct }, "sources=cloudflare".takeIf { cloudflareOnly })
         val path = "/api/mobile/exit" + if (q.isEmpty()) "" else "?" + q.joinToString("&")
         val j = JSONObject(api("GET", path, timeoutMs = 20_000))
-        return ExitInfo(j.optString("ip"), j.optString("country"), j.optString("city"), j.optBoolean("direct"), j.optString("source"))
+        return ExitInfo(j.optString("ip"), j.optString("country"), j.optString("city"), j.optBoolean("direct"), j.optString("source"), j.optString("org"), j.optInt("asn"))
     }
 
     // The leak test through the VPN (core/mobile/leak.go); a 409 means the

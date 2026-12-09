@@ -38,7 +38,23 @@ object ExitParse {
         if (Regex("\"success\"\\s*:\\s*false").containsMatchIn(body)) return null
         val ip = field(body, "ip")
         val code = field(body, "country_code").ifEmpty { field(body, "country").takeIf { it.length == 2 }.orEmpty() }
-        return checked(ip, code, field(body, "city"))
+        var org = field(body, "asn_organization").ifEmpty { field(body, "organization_name") }
+            .ifEmpty { field(body, "isp") }.ifEmpty { field(body, "organization") }.ifEmpty { field(body, "org") }
+        var asn = Regex("\"asn\"\\s*:\\s*\"?(?:AS)?(\\d{1,10})").find(body)?.groupValues?.get(1)?.toLongOrNull()?.toInt() ?: 0
+        // ipinfo.io: "org": "AS44244 Iran Cell ..."
+        Regex("^AS(\\d{1,10})\\s+(.+)$", RegexOption.IGNORE_CASE).find(org.trim())?.let {
+            if (asn == 0) asn = it.groupValues[1].toLongOrNull()?.toInt() ?: 0
+            org = it.groupValues[2]
+        }
+        return checked(ip, code, field(body, "city"))?.copy(org = cleanOrg(org), asn = maxOf(asn, 0))
+    }
+
+    // A network name of printable text without markup, at most 80
+    // characters; else "".
+    fun cleanOrg(s: String): String {
+        val t = s.trim().replace(Regex("\\s+"), " ")
+        if (t.isEmpty() || t.length > 80) return ""
+        return if (t.all { !it.isISOControl() && it !in "<>{}\\`\"" }) t else ""
     }
 
     fun parse(url: String, body: String): ExitInfo? =
@@ -142,10 +158,16 @@ object AppExitLookup {
                     val g = got
                     got = when {
                         g == null -> a
-                        g.city.isEmpty() && a.city.isNotEmpty() && a.ip == g.ip -> g.copy(city = a.city)
+                        a.ip == g.ip -> g.copy(
+                            country = g.country.ifEmpty { a.country },
+                            city = g.city.ifEmpty { a.city },
+                            org = g.org.ifEmpty { a.org },
+                            asn = if (g.org.isEmpty()) a.asn else g.asn,
+                        )
                         else -> g
                     }
-                    if (got?.city?.isNotEmpty() == true) break
+                    // Done once the network is named (Home shows it, not a city).
+                    if (got?.org?.isNotEmpty() == true) break
                 }
                 jobs.forEach { it.cancel() }
                 got

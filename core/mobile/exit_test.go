@@ -241,3 +241,44 @@ func sourcesCert(t *testing.T) (tls.Certificate, *x509.Certificate) {
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}, leaf
 }
+
+// The network that holds the address is read from each source's shape.
+func TestParseGeoJSONOrg(t *testing.T) {
+	cases := []struct {
+		body string
+		org  string
+		asn  int
+	}{
+		{`{"ip":"5.200.1.1","country":"IR","city":"Qom","org":"AS44244 Iran Cell Service and Communication Company"}`, "Iran Cell Service and Communication Company", 44244},
+		{`{"ip":"5.200.1.1","country_code":"IR","asn":197207,"asn_organization":"Mobile Communication Company of Iran PLC","isp":"MCCI"}`, "Mobile Communication Company of Iran PLC", 197207},
+		{`{"ip":"5.200.1.1","success":true,"country_code":"IR","connection":{"asn":58224,"org":"Iran Telecommunication Company PJS","isp":"TCI"}}`, "Iran Telecommunication Company PJS", 58224},
+		{`{"ip":"5.200.1.1","country_code":"IR","asn":"AS31549","organization_name":"Aria Shatel PJSC"}`, "Aria Shatel PJSC", 31549},
+		{`{"ip":"5.200.1.1","country_code":"IR","org":"<b>x</b>"}`, "", 0},
+	}
+	for _, c := range cases {
+		e, err := parseGeoJSON([]byte(c.body))
+		if err != nil || e.Org != c.org || e.ASN != c.asn {
+			t.Fatalf("%s: %+v, %v", c.body, e, err)
+		}
+	}
+}
+
+// A first answer without the network waits for a source that names it.
+func TestLookupExitWaitsForOrg(t *testing.T) {
+	shortExitTimes(t)
+	s := newExitStub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Host == "1.1.1.1":
+			_, _ = w.Write([]byte("ip=9.9.9.9\nloc=SE\n"))
+		case strings.HasPrefix(r.Host, "ipinfo.io"):
+			time.Sleep(60 * time.Millisecond)
+			_, _ = w.Write([]byte(`{"ip":"9.9.9.9","country":"SE","city":"Kista","org":"AS1 Example Net"}`))
+		default:
+			http.Error(w, "no", http.StatusForbidden)
+		}
+	})
+	e, err := lookupExit(context.Background(), s.dial)
+	if err != nil || e.IP != "9.9.9.9" || e.Org != "Example Net" || e.ASN != 1 || e.City != "Kista" {
+		t.Fatalf("got %+v, %v", e, err)
+	}
+}

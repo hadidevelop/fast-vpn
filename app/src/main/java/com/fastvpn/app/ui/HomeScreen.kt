@@ -24,6 +24,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -78,6 +80,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -213,7 +220,8 @@ fun HomeScreen(
                         Ic.settings,
                         stringResource(R.string.settings) + if (update.isNotEmpty()) " · " + stringResource(R.string.update_notif_new, update) else "",
                         badge = update.isNotEmpty(),
-                        size = if (compact) 38.dp else 44.dp,
+                        // 48 dp on every phone: the touch target guidelines.
+                        size = 48.dp,
                         onClick = onSettings,
                     )
                 }
@@ -361,15 +369,24 @@ private fun ServerCard(
 ) {
     val extra = LocalExtra.current
     val iconSize = if (compact) 26.dp else 32.dp
+    val openLabel = stringResource(R.string.open_choice)
     GlassCard {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onServers)
-                .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 10.dp else 16.dp),
+                .clickable(onClickLabel = openLabel, role = Role.Button, onClick = onServers)
+                .heightIn(min = if (compact) 56.dp else 68.dp)
+                .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 10.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AnimatedContent(code, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(150)) }, label = "flag") { c ->
+            AnimatedContent(
+                code,
+                transitionSpec = {
+                    (fadeIn(Motion.enter()) + scaleIn(Motion.enter(), initialScale = 0.8f)) togetherWith
+                        (fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.8f))
+                },
+                label = "flag",
+            ) { c ->
                 when {
                     !firefox -> Sym(Ic.bolt, tint = MaterialTheme.colorScheme.primary, size = iconSize)
                     c.isEmpty() && mozFastest -> Sym(Ic.bolt, tint = Brand.Amber, size = iconSize)
@@ -392,8 +409,9 @@ private fun ServerCard(
                 AnimatedContent(
                     label,
                     transitionSpec = {
-                        (slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 2 } + fadeIn(tween(220))) togetherWith
-                            (slideOutVertically(tween(160)) { -it / 2 } + fadeOut(tween(120)))
+                        (slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 2 } + fadeIn(Motion.enter(220))) togetherWith
+                            (slideOutVertically(Motion.exit(160)) { -it / 2 } + fadeOut(Motion.exit(120))) using
+                            androidx.compose.animation.SizeTransform(clip = false)
                     },
                     label = "location",
                 ) { l -> FitText(l, style = MaterialTheme.typography.titleMedium) }
@@ -461,8 +479,9 @@ private fun ExitPill(state: ExitUi, compact: Boolean, onRetry: () -> Unit) {
                 },
                 onLongClickLabel = stringResource(R.string.exit_ip_copy),
             )
-            .heightIn(min = if (compact) 34.dp else 38.dp)
-            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 6.dp else 9.dp)
+            // 48 dp: it is tapped (retry) and long-pressed (copy).
+            .heightIn(min = 48.dp)
+            .padding(horizontal = if (compact) 14.dp else 16.dp, vertical = 6.dp)
             .animateContentSize(if (effects.motion) spring(stiffness = Spring.StiffnessMediumLow) else snap()),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -476,11 +495,14 @@ private fun ExitPill(state: ExitUi, compact: Boolean, onRetry: () -> Unit) {
                     )
                     Text("  ·  ", style = MaterialTheme.typography.labelLarge, color = extra.muted)
                 }
-                val flag = Countries.flag(state.country)
-                val emoji = if (flag == null) Countries.emoji(state.country) else ""
+                // Iran is known from the operator even when the source
+                // named no country.
+                val cc = if (com.fastvpn.app.Operators.isIran(state.country, state.asn, state.org)) "IR" else state.country
+                val flag = Countries.flag(cc)
+                val emoji = if (flag == null) Countries.emoji(cc) else ""
                 when {
                     flag != null -> {
-                        Flag(state.country, size = 18.dp)
+                        Flag(cc, size = 18.dp)
                         Spacer(Modifier.width(8.dp))
                     }
                     emoji.isNotEmpty() -> {
@@ -492,30 +514,31 @@ private fun ExitPill(state: ExitUi, compact: Boolean, onRetry: () -> Unit) {
                         Spacer(Modifier.width(8.dp))
                     }
                 }
-                if (state.country.isNotEmpty()) {
-                    val country = Countries.anyName(context, state.country)
-                    val place = if (state.city.isNotEmpty()) stringResource(R.string.city_country, country, state.city) else country
-                    FitText(
-                        place, style = MaterialTheme.typography.labelLarge, modifier = Modifier.widthIn(max = if (state.direct) 110.dp else 170.dp),
-                    )
-                    Text("  ·  ", style = MaterialTheme.typography.labelLarge, color = extra.muted)
-                }
-                // An address reads left to right in Persian too.
-                Text(
-                    "\u2066${state.ip}\u2069", style = MaterialTheme.typography.labelLarge, color = extra.muted,
-                    maxLines = 1, softWrap = false,
-                )
-                // Who named it, and whether it is the last one kept for this
-                // connection (shown while it is asked again).
+                // Two short lines instead of one long one: where (country
+                // and operator) above, the address and who named it below.
+                val place = exitPlace(state)
                 val provider = ExitCache.providerName(state.source)
                 val note = listOfNotNull(
                     stringResource(R.string.exit_last).takeIf { state.cached },
                     provider.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.exit_via, it) },
                 ).joinToString(" · ")
-                if (note.isNotEmpty()) {
-                    FitText(
-                        "  ·  $note", style = MaterialTheme.typography.labelSmall, color = extra.muted, modifier = Modifier.widthIn(max = 120.dp), minSize = 8.sp,
-                    )
+                Column(Modifier.widthIn(max = if (state.direct) 180.dp else 240.dp)) {
+                    if (place.isNotEmpty()) {
+                        FitText(place, style = MaterialTheme.typography.labelLarge)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // An address reads left to right in Persian too.
+                        Text(
+                            "\u2066${state.ip}\u2069",
+                            style = if (place.isNotEmpty()) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                            color = extra.muted, maxLines = 1, softWrap = false,
+                        )
+                        if (note.isNotEmpty()) {
+                            FitText(
+                                "  ·  $note", style = MaterialTheme.typography.labelSmall, color = extra.muted, minSize = 8.sp,
+                            )
+                        }
+                    }
                 }
             }
             is ExitUi.Failed -> {
@@ -572,17 +595,27 @@ private fun StatusLine(vpn: UiState, finding: Boolean, compact: Boolean) {
         Status.RECONNECTING -> stringResource(if (vpn.blocked) R.string.status_blocked else R.string.status_reconnecting)
         Status.DISCONNECTING -> stringResource(R.string.status_disconnecting)
     }
+    // The colour follows the state smoothly; the words roll to the new ones.
+    val statusColor by androidx.compose.animation.animateColorAsState(
+        when {
+            vpn.status == Status.CONNECTED -> MaterialTheme.colorScheme.tertiary
+            vpn.status == Status.RECONNECTING && vpn.blocked -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        Motion.change(Motion.LONG), label = "statusColor",
+    )
     AnimatedContent(
         text,
         transitionSpec = {
-            (slideInVertically(spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow)) { it / 2 } + fadeIn()) togetherWith
-                (slideOutVertically { -it / 2 } + fadeOut())
+            (slideInVertically(spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow)) { it / 2 } + fadeIn(Motion.enter())) togetherWith
+                (slideOutVertically(Motion.exit()) { -it / 2 } + fadeOut(Motion.exit()))
         },
         label = "status",
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Text(
             it, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
-            color = if (vpn.status == Status.CONNECTED) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+            color = statusColor,
             maxLines = 2, overflow = TextOverflow.Clip,
             autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
                 minFontSize = 12.sp,
@@ -616,17 +649,29 @@ private fun Stats(state: State<UiState>, compact: Boolean) {
         val mod = Modifier.weight(1f)
         Stat(Ic.down, stringResource(R.string.download), Format.speed(vpn.downSpeed), Format.bytes(vpn.downTotal), MaterialTheme.colorScheme.tertiary, compact, mod)
         Stat(Ic.up, stringResource(R.string.upload), Format.speed(vpn.upSpeed), Format.bytes(vpn.upTotal), MaterialTheme.colorScheme.secondary, compact, mod)
+        // The ping's colour says how good it is, and changes smoothly.
+        val pingTint by androidx.compose.animation.animateColorAsState(
+            when {
+                vpn.pingMs <= 0 -> MaterialTheme.colorScheme.primary
+                vpn.pingMs < 150 -> MaterialTheme.colorScheme.tertiary
+                vpn.pingMs < 400 -> Brand.Amber
+                else -> MaterialTheme.colorScheme.error
+            },
+            Motion.change(Motion.LONG), label = "pingTint",
+        )
         Stat(
             Ic.signal, stringResource(R.string.ping),
             if (vpn.pingMs > 0) stringResource(R.string.ms, vpn.pingMs.toInt()) else "-", "",
-            MaterialTheme.colorScheme.primary, compact, mod,
+            pingTint, compact, mod,
         )
     }
 }
 
 @Composable
 private fun Stat(@DrawableRes icon: Int, title: String, value: String, total: String, tint: Color, compact: Boolean, modifier: Modifier) {
-    GlassCard(modifier) {
+    // Read as one item: "Download, 1.2 MB/s, 34 MB".
+    val spoken = listOf(title, value, total).filter { it.isNotEmpty() }.joinToString(", ")
+    GlassCard(modifier.semantics(mergeDescendants = true) { contentDescription = spoken }) {
         Column(Modifier.padding(if (compact) 10.dp else 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Sym(icon, tint = tint, size = 18.dp)
@@ -738,4 +783,27 @@ internal fun chainOuterName(o: com.fastvpn.app.ChainOuter): String = when (o) {
     com.fastvpn.app.ChainOuter.WARP -> stringResource(R.string.mode_warp_short)
     com.fastvpn.app.ChainOuter.PSIPHON -> stringResource(R.string.mode_psiphon)
     com.fastvpn.app.ChainOuter.TOR -> stringResource(R.string.mode_tor)
+}
+
+// Where the address is, as the chip reads it: the country and the network,
+// never a city (geolocation puts Tehran's phones in Qom or Karaj). In Iran
+// the operator's name in the phone's language ("ایران · ایرانسل");
+// elsewhere the network's own name, tidied.
+@Composable
+internal fun exitPlace(state: ExitUi.Ready): String {
+    val context = LocalContext.current
+    val iran = com.fastvpn.app.Operators.isIran(state.country, state.asn, state.org)
+    val code = if (iran) "IR" else state.country
+    val country = if (code.isNotEmpty()) Countries.anyName(context, code) else ""
+    val net = when (val n = com.fastvpn.app.Operators.name(code, state.asn, state.org)) {
+        is com.fastvpn.app.Operators.Name.Known -> stringResource(n.op.res)
+        // Outside Iran, the network's own name; an unknown Iranian network
+        // too (better than a wrong city).
+        is com.fastvpn.app.Operators.Name.Raw -> n.text
+        com.fastvpn.app.Operators.Name.None -> ""
+    }
+    return when {
+        country.isNotEmpty() && net.isNotEmpty() -> stringResource(R.string.exit_place_op, country, net)
+        else -> country.ifEmpty { net }
+    }
 }

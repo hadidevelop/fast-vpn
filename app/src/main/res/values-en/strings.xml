@@ -427,4 +427,23 @@
     <string name="chain_inner">Inner mode (final hop)</string>
     <string name="chain_outer">Outer mode (the way to the server)</string>
     <string name="chain_note">The inner mode reaches its servers through the outer mode. The connection gets slower. For Xray only TCP transports (TCP, WS, gRPC, XHTTP) work this way. Firefox mode is not part of combinations.</string>
+
+    <!-- 3.9.1: the network of the address on Home (Iran: the operator, never a city) -->
+    <string name="op_mci">Hamrah-e Avval (MCI)</string>
+    <string name="op_irancell">Irancell</string>
+    <string name="op_tci">TCI (Mokhaberat)</string>
+    <string name="op_rightel">Rightel</string>
+    <string name="op_shatel">Shatel</string>
+    <string name="op_parsonline">ParsOnline</string>
+    <string name="op_asiatech">Asiatech</string>
+    <string name="op_pishgaman">Pishgaman</string>
+    <string name="op_hiweb">HiWeb</string>
+    <string name="op_mobinnet">MobinNet</string>
+    <string name="op_afranet">Afranet</string>
+    <string name="op_respina">Respina</string>
+    <string name="op_fanava">Fanava</string>
+    <string name="op_arvan">ArvanCloud</string>
+    <string name="op_infra">TIC (Infrastructure)</string>
+    <string name="exit_place_op">%1$s · %2$s</string>
+    <string name="open_choice">Change</string>
 </resources>
