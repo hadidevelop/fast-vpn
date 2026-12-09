@@ -73,7 +73,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -143,7 +144,9 @@ fun HomeScreen(
         ConnectionMode.DNSTT to stringResource(R.string.mode_dnstt_short),
         ConnectionMode.SSH to stringResource(R.string.mode_ssh),
     )
-    val modeName = modes.firstOrNull { it.first == settings.mode }?.second.orEmpty()
+    // A chain shows its outer hop beside the mode: "Xray ⟵ MASQUE".
+    val modeName = modes.firstOrNull { it.first == settings.mode }?.second.orEmpty() +
+        (settings.activeChain?.let { " ⟵ " + chainOuterName(it) } ?: "")
 
     // Exit location: the live one while connected, else the chosen one.
     val live = vpn.status == Status.CONNECTED && vpn.mode == settings.mode && vpn.server.isNotBlank()
@@ -179,9 +182,11 @@ fun HomeScreen(
     val showSignIn = firefox && (coreError.isNotEmpty() || (accountsLoaded && accounts.isEmpty()))
     val buttonLabel = stringResource(if (vpn.status == Status.DISCONNECTED && !finding) R.string.btn_connect else R.string.btn_disconnect)
 
-    // The floating bar's height above the navigation bar (its label grows
-    // with the font size), plus a little air.
-    val barSpace = 68.dp + 18.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
+    // A new version waits: the Settings button wears a dot.
+    val update by com.fastvpn.app.Updater.availableVersion.collectAsStateWithLifecycle()
+    // Settings sits at the top left on screen in both directions: in a
+    // right-to-left layout that is the row's end, else its start.
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     Box(Modifier.fillMaxSize()) {
         GlassBackground(accent = accent)
@@ -194,18 +199,31 @@ fun HomeScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 // Room for the floating bar.
-                .padding(start = 20.dp, end = 20.dp, bottom = barSpace),
+                .padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
         ) {
             val compact = maxHeight < COMPACT_HEIGHT
             val wide = maxWidth > maxHeight && maxHeight < WIDE_MAX_HEIGHT
             val gap = if (compact) 8.dp else 12.dp
 
             val top: @Composable () -> Unit = {
-                // Large title, iOS style. Settings are in the bar below.
+                // Large title, iOS style, with Settings at the top left.
+                val settingsButton: @Composable () -> Unit = {
+                    GlassCircleButton(
+                        Ic.settings,
+                        stringResource(R.string.settings) + if (update.isNotEmpty()) " · " + stringResource(R.string.update_notif_new, update) else "",
+                        badge = update.isNotEmpty(),
+                        size = if (compact) 38.dp else 44.dp,
+                        onClick = onSettings,
+                    )
+                }
                 Row(
                     Modifier.fillMaxWidth().padding(top = if (compact) 8.dp else 14.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (!rtl) {
+                        settingsButton()
+                        Spacer(Modifier.width(12.dp))
+                    }
                     Image(painterResource(R.drawable.logo), null, Modifier.size(if (compact) 28.dp else 34.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
@@ -213,6 +231,10 @@ fun HomeScreen(
                         style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                         modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
+                    if (rtl) {
+                        Spacer(Modifier.width(12.dp))
+                        settingsButton()
+                    }
                 }
                 Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
                 GlassPill(stringResource(R.string.mode_title), modeName, onClick = { modesOpen = true })
@@ -297,25 +319,6 @@ fun HomeScreen(
                 }
             }
         }
-
-        // The actions live where the thumb is: a floating glass bar. It is
-        // the one way into settings.
-        val tabs = listOf(
-            TabItem(Ic.bolt, stringResource(R.string.mode_title)),
-            TabItem(Ic.servers, stringResource(R.string.servers)),
-            TabItem(Ic.settings, stringResource(R.string.settings)),
-        )
-        GlassTabBar(
-            tabs, selected = if (modesOpen) 0 else -1,
-            onClick = { i ->
-                when (i) {
-                    0 -> modesOpen = true
-                    1 -> onServers()
-                    else -> onSettings()
-                }
-            },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
 
         val errorText = if (vpn.errorRes != 0) stringResource(vpn.errorRes) + (if (vpn.errorDetail.isNotBlank()) "\n\n" + vpn.errorDetail else "") else ""
         GlassSheet(visible = errorOpen && vpn.errorRes != 0, title = stringResource(R.string.error_title), onDismiss = { errorOpen = false }) {
@@ -724,4 +727,12 @@ private fun ErrorDetails(text: String, onDismissError: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
     }
+}
+
+@Composable
+internal fun chainOuterName(o: com.fastvpn.app.ChainOuter): String = when (o) {
+    com.fastvpn.app.ChainOuter.MASQUE -> stringResource(R.string.mode_masque)
+    com.fastvpn.app.ChainOuter.WARP -> stringResource(R.string.mode_warp_short)
+    com.fastvpn.app.ChainOuter.PSIPHON -> stringResource(R.string.mode_psiphon)
+    com.fastvpn.app.ChainOuter.TOR -> stringResource(R.string.mode_tor)
 }

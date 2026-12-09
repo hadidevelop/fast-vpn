@@ -196,120 +196,6 @@ private fun pressScale(interaction: MutableInteractionSource): Float {
     return s
 }
 
-data class TabItem(@DrawableRes val icon: Int, val label: String)
-
-// A capsule that floats over the bottom of the screen, like the iOS tab bar.
-// A liquid indicator springs to the chosen tab (the one tapped, or
-// [selected]): its edges move with different springs, so it stretches on
-// the way and settles. It is drawn behind the tabs from animated values read
-// in the draw phase; the tabs never recompose for it. [selected] -1 hides it.
-@Composable
-fun GlassTabBar(items: List<TabItem>, selected: Int, onClick: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val dark = LocalExtra.current.dark
-    val effects = LocalEffects.current
-    val haptics = LocalHapticFeedback.current
-    val tint = MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.26f else 0.16f)
-    // Where each tab is, in the bar's content.
-    val bounds = remember(items.size) { mutableStateListOf<Pair<Float, Float>>().apply { repeat(items.size) { add(0f to 0f) } } }
-    var active by remember { mutableIntStateOf(selected) }
-    LaunchedEffect(selected) { active = selected }
-    val left = remember { Animatable(0f) }
-    val right = remember { Animatable(0f) }
-    val shown = remember { Animatable(0f) }
-    val placed = bounds.any { it.second > 0f }
-    LaunchedEffect(active, placed) {
-        val b = bounds.getOrNull(active)
-        if (b == null || b.second <= 0f) {
-            shown.animateTo(0f, tween(180))
-            return@LaunchedEffect
-        }
-        val (x, w) = b
-        if (!effects.motion || shown.value < 0.01f) {
-            left.snapTo(x)
-            right.snapTo(x + w)
-            if (effects.motion) shown.animateTo(1f, tween(200)) else shown.snapTo(1f)
-            return@LaunchedEffect
-        }
-        // The leading edge is quicker than the trailing one.
-        val forward = x > left.value
-        val fast = spring<Float>(dampingRatio = 0.7f, stiffness = 700f)
-        val slow = spring<Float>(dampingRatio = 0.8f, stiffness = 260f)
-        launch { left.animateTo(x, if (forward) slow else fast) }
-        launch { right.animateTo(x + w, if (forward) fast else slow) }
-        launch { shown.animateTo(1f, tween(150)) }
-    }
-    Row(
-        modifier
-            .navigationBarsPadding()
-            .padding(bottom = 14.dp)
-            .glass(RoundedCornerShape(50), dark, strong = true)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-            .drawBehind {
-                val a = shown.value
-                if (a > 0.01f) {
-                    val l = left.value
-                    val r = right.value
-                    drawRoundRect(
-                        tint.copy(alpha = tint.alpha * a),
-                        topLeft = Offset(l, 0f),
-                        size = Size((r - l).coerceAtLeast(0f), size.height),
-                        cornerRadius = CornerRadius(size.height / 2f),
-                    )
-                }
-            },
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        items.forEachIndexed { i, item ->
-            GlassTab(
-                item.icon, item.label, selected = i == active,
-                modifier = Modifier.onPlaced { c ->
-                    val x = c.positionInParent().x
-                    val w = c.size.width.toFloat()
-                    if (bounds.getOrNull(i) != (x to w) && i < bounds.size) bounds[i] = x to w
-                },
-            ) {
-                Haptics.tick(haptics)
-                active = i
-                onClick(i)
-            }
-        }
-    }
-}
-
-@Composable
-private fun GlassTab(@DrawableRes icon: Int, label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val scale = pressScale(interaction)
-    val fg by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, tween(250), label = "tabFg",
-    )
-    // The icon hops a little when its tab is chosen.
-    val hop by animateFloatAsState(if (selected) 1f else 0f, Motion.pop, label = "hop")
-    Column(
-        modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(50))
-            .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.graphicsLayer {
-                translationY = -2.dp.toPx() * hop
-                val s = 1f + 0.08f * hop
-                scaleX = s
-                scaleY = s
-            },
-        ) { Sym(icon, description = label, tint = fg, size = 22.dp) }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
 // A pill that shows the current choice and opens the picker.
 @Composable
 fun GlassPill(title: String, value: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -335,18 +221,22 @@ fun GlassPill(title: String, value: String, onClick: () -> Unit, modifier: Modif
 }
 
 @Composable
-fun GlassCircleButton(@DrawableRes icon: Int, description: String, onClick: () -> Unit) {
+fun GlassCircleButton(@DrawableRes icon: Int, description: String, badge: Boolean = false, size: androidx.compose.ui.unit.Dp = 44.dp, onClick: () -> Unit) {
     val dark = LocalExtra.current.dark
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction)
-    Box(
-        Modifier
-            .size(44.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .glass(CircleShape, dark)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Sym(icon, description = description, size = 22.dp) }
+    Box(contentAlignment = Alignment.TopEnd) {
+        Box(
+            Modifier
+                .size(size)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .glass(CircleShape, dark)
+                .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { Sym(icon, description = description, size = size / 2) }
+        // A dot: something waits there (a new version).
+        if (badge) Box(Modifier.size(10.dp).clip(CircleShape).background(Brand.Coral))
+    }
 }
 
 // An iOS-style sheet that springs up from the bottom over a dimmed backdrop.
