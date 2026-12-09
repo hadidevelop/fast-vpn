@@ -76,6 +76,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -209,6 +211,8 @@ fun GlassPill(title: String, value: String, onClick: () -> Unit, modifier: Modif
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .glass(RoundedCornerShape(50), dark)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            // A 48 dp touch target, as the accessibility guidelines ask.
+            .heightIn(min = 48.dp)
             .padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -223,7 +227,7 @@ fun GlassPill(title: String, value: String, onClick: () -> Unit, modifier: Modif
 }
 
 @Composable
-fun GlassCircleButton(@DrawableRes icon: Int, description: String, badge: Boolean = false, size: androidx.compose.ui.unit.Dp = 44.dp, onClick: () -> Unit) {
+fun GlassCircleButton(@DrawableRes icon: Int, description: String, badge: Boolean = false, size: androidx.compose.ui.unit.Dp = 48.dp, onClick: () -> Unit) {
     val dark = LocalExtra.current.dark
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction)
@@ -256,13 +260,17 @@ fun GlassSheet(visible: Boolean, title: String, onDismiss: () -> Unit, content: 
     val scope = rememberCoroutineScope()
     LaunchedEffect(visible) { if (visible) drag.snapTo(0f) }
     Box(Modifier.fillMaxSize()) {
-        AnimatedVisibility(visible, enter = fadeIn(tween(220)), exit = fadeOut(tween(200))) {
+        val closeLabel = androidx.compose.ui.res.stringResource(com.fastvpn.app.R.string.dismiss)
+        AnimatedVisibility(visible, enter = fadeIn(Motion.enter(Motion.MEDIUM)), exit = fadeOut(Motion.exit(200))) {
             Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = 1f - (drag.value / height).coerceIn(0f, 1f) }
                     .background(Color.Black.copy(alpha = if (dark) 0.5f else 0.28f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() }, indication = null,
+                        onClickLabel = closeLabel, role = Role.Button, onClick = onDismiss,
+                    ),
             )
         }
         AnimatedVisibility(
@@ -273,7 +281,7 @@ fun GlassSheet(visible: Boolean, title: String, onDismiss: () -> Unit, content: 
             } else {
                 fadeIn(tween(120))
             },
-            exit = if (effects.motion) slideOutVertically(tween(220)) { it } + fadeOut(tween(220)) else fadeOut(tween(100)),
+            exit = if (effects.motion) slideOutVertically(Motion.exit(220)) { it } + fadeOut(Motion.exit(220)) else fadeOut(tween(100)),
         ) {
             Column(
                 Modifier
@@ -339,6 +347,7 @@ fun <T> GlassTiles(options: List<Pair<T, String>>, selected: T, columns: Int = 3
                             .graphicsLayer { scaleX = scale; scaleY = scale }
                             .glass(shape, dark)
                             .background(Brush.linearGradient(listOf(Brand.Violet, Brand.Cyan)), alpha = glow)
+                            .semantics { this.selected = on }
                             .clickable(interactionSource = interaction, indication = null, role = Role.RadioButton) {
                                 if (on) Haptics.press(haptics) else Haptics.tick(haptics)
                                 onSelect(value)

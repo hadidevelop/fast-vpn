@@ -3,6 +3,7 @@ package com.fastvpn.app.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -33,6 +34,21 @@ import kotlinx.coroutines.delay
 // The app's springs, iOS-like: critically damped pushes, a little bounce on
 // things that pop.
 object Motion {
+    // Durations (ms): quick feedback, a state change, a larger move.
+    const val SHORT = 150
+    const val MEDIUM = 250
+    const val LONG = 350
+
+    // Material's emphasized curves: things arrive decelerating and leave
+    // accelerating, so a change reads as one motion.
+    val decelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+    val accelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+    val emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+    fun <T> enter(ms: Int = MEDIUM) = tween<T>(ms, easing = decelerate)
+    fun <T> exit(ms: Int = SHORT) = tween<T>(ms, easing = accelerate)
+    fun <T> change(ms: Int = MEDIUM) = tween<T>(ms, easing = emphasized)
+
     val push = spring(dampingRatio = 1f, stiffness = 420f, visibilityThreshold = IntOffset(1, 1))
     val pop = spring<Float>(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
     val settle = spring<Float>(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow)

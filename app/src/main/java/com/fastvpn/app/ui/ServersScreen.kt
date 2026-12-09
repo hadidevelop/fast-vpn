@@ -234,6 +234,10 @@ private fun WarpList(vm: MainViewModel, selected: String) {
                 title = stringResource(R.string.warp_fastest),
                 ping = 0, selected = selected.isEmpty(),
             ) { vm.pickWarpEndpoint("") }
+            // A scan in progress shows as a thin bar, also while the list fills.
+            androidx.compose.animation.AnimatedVisibility(scanning) {
+                androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
+            }
             if (endpoints.isEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = { vm.scanWarp() }, enabled = !scanning, modifier = Modifier.fillMaxWidth()) {
