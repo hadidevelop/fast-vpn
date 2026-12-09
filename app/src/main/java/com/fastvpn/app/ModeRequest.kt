@@ -14,7 +14,15 @@ object ModeRequest {
             "tor",
             JSONObject().put("transport", s.torTransport.wire).put("bridges", s.torBridges).put("over_masque", s.torOverMasque),
         )
-        val configs = (s.xrayConfigs.filter { !it.fromSub } + s.xrayConfigs.filter { it.fromSub }).take(XRAY_SENT)
+        var all = s.xrayConfigs.filter { !it.fromSub } + s.xrayConfigs.filter { it.fromSub }
+        // Through an outer hop without UDP (Psiphon, Tor), configs that
+        // need UDP cannot work: they are left out (unless that is all there is).
+        val chain = s.activeChain
+        if (chain != null && s.chainInner == ConnectionMode.XRAY && !ChainRules.carriesUdp(chain)) {
+            val tcp = all.filter { !XrayUdp.usesUdp(it.link) }
+            if (tcp.isNotEmpty()) all = tcp
+        }
+        val configs = all.take(XRAY_SENT)
         j.put("xray", JSONObject().put("configs", JSONArray(configs.map { it.link })).put("pick", s.xrayPick))
         j.put("psiphon", JSONObject().put("region", s.psiphonRegion))
         if (s.dnsttConfigured) {

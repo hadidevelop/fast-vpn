@@ -23,35 +23,8 @@ func Handshake(c net.Conn, target, user, pass string) error {
 	if err != nil || port <= 0 || port > 65535 {
 		return fmt.Errorf("bad port in %q", target)
 	}
-	method := byte(0)
-	if user != "" {
-		method = 2
-	}
-	if _, err := c.Write([]byte{5, 1, method}); err != nil {
+	if err := greet(c, user, pass); err != nil {
 		return err
-	}
-	var rep [2]byte
-	if _, err := io.ReadFull(c, rep[:]); err != nil {
-		return err
-	}
-	if rep[0] != 5 || rep[1] != method {
-		return errors.New("socks: the proxy refused the login method")
-	}
-	if method == 2 {
-		if len(user) > 255 || len(pass) > 255 {
-			return errors.New("socks: login too long")
-		}
-		b := append([]byte{1, byte(len(user))}, user...)
-		b = append(append(b, byte(len(pass))), pass...)
-		if _, err := c.Write(b); err != nil {
-			return err
-		}
-		if _, err := io.ReadFull(c, rep[:]); err != nil {
-			return err
-		}
-		if rep[1] != 0 {
-			return errors.New("socks: login refused")
-		}
 	}
 	req := []byte{5, 1, 0}
 	if ip, err := netip.ParseAddr(host); err == nil {
@@ -122,4 +95,39 @@ func DialAuth(ctx context.Context, proxy, target, user, pass string) (net.Conn, 
 	}
 	_ = c.SetDeadline(time.Time{})
 	return c, nil
+}
+
+// greet sends the greeting and, when user is set, the login.
+func greet(c net.Conn, user, pass string) error {
+	var rep [2]byte
+	method := byte(0)
+	if user != "" {
+		method = 2
+	}
+	if _, err := c.Write([]byte{5, 1, method}); err != nil {
+		return err
+	}
+	if _, err := io.ReadFull(c, rep[:]); err != nil {
+		return err
+	}
+	if rep[0] != 5 || rep[1] != method {
+		return errors.New("socks: the proxy refused the login method")
+	}
+	if method == 2 {
+		if len(user) > 255 || len(pass) > 255 {
+			return errors.New("socks: login too long")
+		}
+		b := append([]byte{1, byte(len(user))}, user...)
+		b = append(append(b, byte(len(pass))), pass...)
+		if _, err := c.Write(b); err != nil {
+			return err
+		}
+		if _, err := io.ReadFull(c, rep[:]); err != nil {
+			return err
+		}
+		if rep[1] != 0 {
+			return errors.New("socks: login refused")
+		}
+	}
+	return nil
 }

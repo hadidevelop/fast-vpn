@@ -36,6 +36,9 @@ func TestConfigJSONLoginSanitizeChain(t *testing.T) {
 	if so["dialerProxy"] != "chain-up" || so["interface"] != nil {
 		t.Fatalf("sockopt %v", so)
 	}
+	if !strings.Contains(string(b), `"udp":true`) {
+		t.Fatalf("inbound without UDP: %s", b)
+	}
 	if !strings.Contains(string(b), `"tag":"chain-up"`) || !strings.Contains(string(b), `"user":"cu"`) {
 		t.Fatalf("no chain outbound: %s", b)
 	}

@@ -106,6 +106,8 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
     val busy by vm.modesState.xrayBusy.collectAsStateWithLifecycle()
     val pinging by vm.modesState.xrayPinging.collectAsStateWithLifecycle()
     val testing by vm.modesState.xrayTesting.collectAsStateWithLifecycle()
+    // Combined through Psiphon or Tor (no UDP): configs that need UDP are marked.
+    val noUdpChain = s.chainOn && s.chainInner == com.fastvpn.app.ConnectionMode.XRAY && !com.fastvpn.app.ChainRules.carriesUdp(s.chainOuter)
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.importXrayFile(it) } }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { vm.importXrayQr(it) } }
     // Once the saved configs are read (apart from the main thread).
@@ -229,12 +231,16 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
             }
         }
         itemsIndexed(shown, key = { _, c -> c.link }) { i, c ->
+            val noUdpLabel = stringResource(R.string.xray_chain_no_udp)
             val r = results[c.link]
             Appear(appear, c.link, i, Modifier.animateItem()) {
                 ServerRow(
                     lead = { Sym(Ic.servers, tint = MaterialTheme.colorScheme.secondary, size = 24.dp) },
                     title = c.name.ifBlank { c.protocol.uppercase() },
-                    subtitle = listOf(c.protocol.uppercase(), if (c.fromSub) subLabel else "").filter { it.isNotEmpty() }.joinToString(" · "),
+                    subtitle = listOf(
+                        c.protocol.uppercase(), if (c.fromSub) subLabel else "",
+                        if (noUdpChain && com.fastvpn.app.XrayUdp.usesUdp(c.link)) noUdpLabel else "",
+                    ).filter { it.isNotEmpty() }.joinToString(" · "),
                     ping = r?.ping ?: 0,
                     selected = s.xrayPick == c.link,
                     testing = pinging && c.link in testing,

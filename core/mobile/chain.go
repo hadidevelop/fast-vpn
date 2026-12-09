@@ -60,11 +60,53 @@ func chainOK(inner, outer string) bool {
 	return false
 }
 
+// chainUDP lists the outer hops that carry UDP for the inner mode (UDP
+// ASSOCIATE on the chain's SOCKS5 proxy): MASQUE and WARP are IP tunnels.
+// Psiphon and Tor carry TCP streams only, so Xray configs over QUIC, mKCP
+// or XHTTP-H3 cannot go through them.
+var chainUDP = map[string]bool{OuterMasque: true, OuterWarp: true}
+
 // outerHop is a connected outer mode.
 type outerHop struct {
-	name  string
-	dial  socks.DialFunc
-	close func()
+	name string
+	dial socks.DialFunc
+	// dialUDP is nil for an outer hop without UDP.
+	dialUDP socks.UDPDialFunc
+	close   func()
+}
+
+// tunnelDialUDP opens a datagram path to host:port through a WARP or
+// MASQUE tunnel; a name is looked up through the tunnel as in tunnelDial.
+func tunnelDialUDP(ctx context.Context, t tunnelDialer, target string) (net.Conn, error) {
+	if t == nil {
+		return nil, errTunnelDown
+	}
+	host, portText, err := net.SplitHostPort(target)
+	if err != nil {
+		return nil, err
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil || port == 0 {
+		return nil, fmt.Errorf("bad port %q", portText)
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		addrs, err := chainResolver(t).LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, err
+		}
+		if len(addrs) == 0 {
+			return nil, errors.New("no address for " + host)
+		}
+		ip = addrs[0]
+		for _, a := range addrs {
+			if a.Is4() || a.Is4In6() {
+				ip = a
+				break
+			}
+		}
+	}
+	return t.DialUDP(netip.AddrPortFrom(ip.Unmap(), uint16(port)))
 }
 
 // tunnelDial connects to host:port through a WARP or MASQUE tunnel,
@@ -121,8 +163,21 @@ func (s *vpnSession) openOuter(ctx context.Context, outer string, req tunRequest
 			}
 		}
 		return &outerHop{
-			name:  "MASQUE",
-			dial:  func(ctx context.Context, t string) (net.Conn, error) { return tunnelDial(ctx, e.Tunnel(), t) },
+			name: "MASQUE",
+			dial: func(ctx context.Context, t string) (net.Conn, error) {
+				tn := e.Tunnel()
+				if tn == nil {
+					return nil, errTunnelDown
+				}
+				return tunnelDial(ctx, tn, t)
+			},
+			dialUDP: func(ctx context.Context, t string) (net.Conn, error) {
+				tn := e.Tunnel()
+				if tn == nil {
+					return nil, errTunnelDown
+				}
+				return tunnelDialUDP(ctx, tn, t)
+			},
 			close: e.Close,
 		}, nil
 	case OuterWarp:
@@ -144,6 +199,13 @@ func (s *vpnSession) openOuter(ctx context.Context, outer string, req tunRequest
 					return nil, errTunnelDown
 				}
 				return tunnelDial(ctx, tn, t)
+			},
+			dialUDP: func(ctx context.Context, t string) (net.Conn, error) {
+				tn := e.Tunnel()
+				if tn == nil {
+					return nil, errTunnelDown
+				}
+				return tunnelDialUDP(ctx, tn, t)
 			},
 			close: e.Close,
 		}, nil
@@ -200,7 +262,7 @@ func (s *vpnSession) openChain(ctx context.Context, inner, outer string, req tun
 	if err != nil {
 		return nil, err
 	}
-	up, err := socks.Serve(hop.dial)
+	up, err := socks.ServeUDP(hop.dial, hop.dialUDP)
 	if err != nil {
 		hop.close()
 		return nil, err

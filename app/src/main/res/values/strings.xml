@@ -81,6 +81,13 @@
     <string name="ob_choose_warp">با WARP رایگان، بدون حساب</string>
     <string name="next">بعدی</string>
     <string name="skip">رد شدن</string>
+    <string name="ob_iran_title">سایت‌های ایرانی از کدام راه؟</string>
+    <string name="ob_iran_body">اگر سایت‌های ایرانی مستقیم باز شوند، سریع‌تر و بی‌دردسر کار می‌کنند؛ ولی آن سایت‌ها آی‌پی واقعی شما را می‌بینند و اپراتور اینترنت هم می‌داند به کدام سایت ایرانی رفته‌اید. اگر «همه از VPN» را بزنید، هیچ سایتی آی‌پی واقعی شما را نمی‌بیند؛ فقط بعضی سایت‌های ایرانی ممکن است از بیرون ایران باز نشوند.</string>
+    <string name="ob_iran_all">همه از VPN</string>
+    <string name="ob_iran_all_hint">امن‌تر: هیچ سایتی آی‌پی واقعی شما را نمی‌بیند</string>
+    <string name="ob_iran_direct">سایت‌های ایرانی مستقیم</string>
+    <string name="ob_iran_direct_hint">سریع‌تر: سایت‌های ایرانی آی‌پی واقعی شما را می‌بینند</string>
+    <string name="ob_iran_later">بعداً در تنظیمات، بخش «مسیریابی» هم می‌توانید عوضش کنید.</string>
     <string name="back">بازگشت</string>
     <string name="si_title">ورود به حساب فایرفاکس</string>
     <string name="si_subtitle">رمز شما فقط روی همین گوشی، رمزنگاری‌شده، نگه داشته می‌شود و مستقیماً به موزیلا فرستاده می‌شود.</string>
@@ -139,6 +146,10 @@
     <string name="bypass_iran">سایت‌های ایرانی مستقیم</string>
     <string name="bypass_iran_hint">سایت‌ها و آی‌پی‌های ایران بدون VPN باز می‌شوند</string>
     <string name="bypass_iran_warp_old">در WARP روی این نسخهٔ اندروید، حدود %1$d٪ نشانی‌های ایران مستقیم می‌روند</string>
+    <string name="iran_route_title">سایت‌های ایرانی</string>
+    <string name="iran_route_explain">«مستقیم»: سایت‌ها و آی‌پی‌های ایران بدون VPN باز می‌شوند؛ سریع‌ترند، ولی آی‌پی واقعی شما را می‌بینند و اپراتور هم این ترافیک را می‌بیند. «همه از VPN»: هیچ سایتی آی‌پی واقعی شما را نمی‌بیند؛ بعضی سایت‌های ایرانی ممکن است باز نشوند.</string>
+    <string name="iran_choice_dialog_title">سایت‌های ایرانی: مستقیم یا از VPN؟</string>
+    <string name="iran_choice_keep">مستقیم بماند</string>
     <string name="split_tunnel">تونل جداگانه برای برنامه‌ها</string>
     <string name="split_off">همهٔ برنامه‌ها از VPN</string>
     <string name="split_exclude">همه به‌جز انتخاب‌شده‌ها</string>
@@ -439,7 +450,9 @@
     <string name="chain_hint">یک حالت را از درون حالت دیگری عبور دهید؛ مثلاً Xray از راه MASQUE.</string>
     <string name="chain_inner">حالت درونی (مقصد نهایی)</string>
     <string name="chain_outer">حالت بیرونی (مسیر رسیدن به سرور)</string>
-    <string name="chain_note">حالت درونی سرورهایش را از راه حالت بیرونی می‌بیند. اتصال کندتر می‌شود. در Xray فقط انتقال‌های TCP (مثل TCP، WS، gRPC، XHTTP) از این راه کار می‌کنند. حالت Firefox در ترکیب نیست.</string>
+    <string name="chain_note">حالت درونی سرورهایش را از راه حالت بیرونی می‌بیند. اتصال کندتر می‌شود. در Xray، انتقال‌های TCP (مثل TCP، WS، gRPC، XHTTP) از همهٔ راه‌ها کار می‌کنند؛ انتقال‌های UDP (QUIC، mKCP، XHTTP-H3) فقط از راه MASQUE و WARP. حالت Firefox در ترکیب نیست.</string>
+    <string name="chain_no_udp">Psiphon و Tor فقط اتصال‌های TCP را می‌برند و UDP از راه آن‌ها ممکن نیست. کانفیگ‌های Xray با QUIC، mKCP یا XHTTP-H3 در این ترکیب کار نمی‌کنند و کنار گذاشته می‌شوند.</string>
+    <string name="xray_chain_no_udp">در ترکیب کار نمی‌کند</string>
 
     <!-- 3.9.1: the network of the address on Home (Iran: the operator, never a city) -->
     <string name="op_mci">همراه اول</string>

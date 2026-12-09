@@ -58,6 +58,7 @@ func TestTunnelDialAddress(t *testing.T) {
 type dnsTunnel struct {
 	mu     sync.Mutex
 	dialed []netip.AddrPort
+	udp    []netip.AddrPort
 }
 
 func (d *dnsTunnel) DialTCP(_ context.Context, dst netip.AddrPort) (net.Conn, error) {
@@ -71,7 +72,12 @@ func (d *dnsTunnel) DialTCP(_ context.Context, dst netip.AddrPort) (net.Conn, er
 	go serveFakeDNS(b)
 	return a, nil
 }
-func (d *dnsTunnel) DialUDP(netip.AddrPort) (net.Conn, error) { return nil, errors.New("fake") }
+func (d *dnsTunnel) DialUDP(dst netip.AddrPort) (net.Conn, error) {
+	d.mu.Lock()
+	d.udp = append(d.udp, dst)
+	d.mu.Unlock()
+	return nil, errors.New("fake")
+}
 
 func serveFakeDNS(c net.Conn) {
 	defer c.Close()
@@ -130,5 +136,34 @@ func TestTunnelDialResolvesThroughTunnel(t *testing.T) {
 	}
 	if !sawDNS || !sawServer {
 		t.Fatalf("dialed %v", d.dialed)
+	}
+}
+
+// UDP in a chain: the name is looked up through the tunnel (DNS over TCP),
+// and the datagram path goes to the answer through the tunnel.
+func TestTunnelDialUDPResolvesThroughTunnel(t *testing.T) {
+	d := &dnsTunnel{}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, _ = tunnelDialUDP(ctx, d, "kcp.example.com:4000")
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.udp) != 1 || d.udp[0].String() != "192.0.2.7:4000" {
+		t.Fatalf("udp dialed %v", d.udp)
+	}
+	for _, a := range d.dialed {
+		if a.Port() != 53 {
+			t.Fatalf("TCP dial to %v", a)
+		}
+	}
+	if _, err := tunnelDialUDP(ctx, nil, "1.2.3.4:1"); !errors.Is(err, errTunnelDown) {
+		t.Fatalf("nil tunnel: %v", err)
+	}
+}
+
+// Only the IP tunnels carry UDP as the outer hop.
+func TestChainUDP(t *testing.T) {
+	if !chainUDP[OuterMasque] || !chainUDP[OuterWarp] || chainUDP[OuterPsiphon] || chainUDP[OuterTor] {
+		t.Fatalf("chainUDP = %v", chainUDP)
 	}
 }

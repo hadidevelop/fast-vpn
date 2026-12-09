@@ -78,6 +78,13 @@
     <string name="ob_choose_warp">With free WARP, no account</string>
     <string name="next">Next</string>
     <string name="skip">Skip</string>
+    <string name="ob_iran_title">Which way for Iranian sites?</string>
+    <string name="ob_iran_body">If Iranian sites open directly, they are faster and just work; but those sites see your real IP, and your internet provider knows which Iranian sites you visit. With \"Everything through the VPN\" no site sees your real IP; only some Iranian sites may not open from outside Iran.</string>
+    <string name="ob_iran_all">Everything through the VPN</string>
+    <string name="ob_iran_all_hint">Safer: no site sees your real IP</string>
+    <string name="ob_iran_direct">Iranian sites directly</string>
+    <string name="ob_iran_direct_hint">Faster: Iranian sites see your real IP</string>
+    <string name="ob_iran_later">You can change this later in Settings, under Routing.</string>
     <string name="back">Back</string>
     <string name="si_title">Sign in to Firefox</string>
     <string name="si_subtitle">Your password stays on this phone, encrypted, and goes only to Mozilla.</string>
@@ -134,6 +141,10 @@
     <string name="bypass_iran">Iranian sites directly</string>
     <string name="bypass_iran_hint">Iranian sites and addresses open without the VPN</string>
     <string name="bypass_iran_warp_old">In WARP on this Android version, about %1$d%% of Iran\'s addresses go directly</string>
+    <string name="iran_route_title">Iranian sites</string>
+    <string name="iran_route_explain">\"Directly\": Iranian sites and addresses open without the VPN; they are faster, but they see your real IP and your provider sees that traffic. \"Everything through the VPN\": no site sees your real IP; some Iranian sites may not open.</string>
+    <string name="iran_choice_dialog_title">Iranian sites: directly or through the VPN?</string>
+    <string name="iran_choice_keep">Keep direct</string>
     <string name="split_tunnel">Split tunnel by app</string>
     <string name="split_off">All apps use the VPN</string>
     <string name="split_exclude">All except the chosen apps</string>
@@ -426,7 +437,9 @@
     <string name="chain_hint">Carry one mode through another, for example Xray through MASQUE.</string>
     <string name="chain_inner">Inner mode (final hop)</string>
     <string name="chain_outer">Outer mode (the way to the server)</string>
-    <string name="chain_note">The inner mode reaches its servers through the outer mode. The connection gets slower. For Xray only TCP transports (TCP, WS, gRPC, XHTTP) work this way. Firefox mode is not part of combinations.</string>
+    <string name="chain_note">The inner mode reaches its servers through the outer mode. The connection gets slower. For Xray, TCP transports (TCP, WS, gRPC, XHTTP) work through every outer mode; UDP transports (QUIC, mKCP, XHTTP-H3) only through MASQUE and WARP. Firefox mode is not part of combinations.</string>
+    <string name="chain_no_udp">Psiphon and Tor carry TCP connections only; UDP cannot go through them. Xray configs over QUIC, mKCP or XHTTP-H3 do not work in this combination and are left out.</string>
+    <string name="xray_chain_no_udp">Doesn\'t work in combined mode</string>
 
     <!-- 3.9.1: the network of the address on Home (Iran: the operator, never a city) -->
     <string name="op_mci">Hamrah-e Avval (MCI)</string>

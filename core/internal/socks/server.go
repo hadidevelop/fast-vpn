@@ -17,14 +17,20 @@ import (
 // DialFunc connects to host:port.
 type DialFunc func(ctx context.Context, target string) (net.Conn, error)
 
-// Server is a loopback SOCKS5 proxy (CONNECT only) that asks for a login:
-// a helper program (Xray, Psiphon, Tor) reaches the network through it,
-// and no other app on the phone may use it.
+// UDPDialFunc opens a datagram path to host:port: each Write is one
+// datagram to it, each Read one datagram from it.
+type UDPDialFunc func(ctx context.Context, target string) (net.Conn, error)
+
+// Server is a loopback SOCKS5 proxy (CONNECT, and UDP ASSOCIATE when it
+// has a UDPDialFunc) that asks for a login: a helper program (Xray,
+// Psiphon, Tor) reaches the network through it, and no other app on the
+// phone may use it.
 type Server struct {
 	ln   net.Listener
 	User string
 	Pass string
 	dial DialFunc
+	udp  UDPDialFunc
 	wg   sync.WaitGroup
 	once sync.Once
 	mu   sync.Mutex
@@ -42,17 +48,25 @@ func RandomLogin() (string, string) {
 
 // Serve listens on 127.0.0.1 with a random login and connects each
 // request through dial.
-func Serve(dial DialFunc) (*Server, error) {
+func Serve(dial DialFunc) (*Server, error) { return ServeUDP(dial, nil) }
+
+// ServeUDP is Serve with UDP ASSOCIATE: datagrams go out through udp. With
+// udp nil, UDP ASSOCIATE is refused (command not supported), as for an
+// outer hop that carries TCP only (Psiphon, Tor).
+func ServeUDP(dial DialFunc, udp UDPDialFunc) (*Server, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	u, p := RandomLogin()
-	s := &Server{ln: ln, User: u, Pass: p, dial: dial, open: map[net.Conn]struct{}{}}
+	s := &Server{ln: ln, User: u, Pass: p, dial: dial, udp: udp, open: map[net.Conn]struct{}{}}
 	s.wg.Add(1)
 	go s.loop()
 	return s, nil
 }
+
+// UDP reports whether the server takes UDP ASSOCIATE.
+func (s *Server) UDP() bool { return s.udp != nil }
 
 // Addr is host:port of the listener.
 func (s *Server) Addr() string { return s.ln.Addr().String() }
@@ -110,18 +124,25 @@ func (s *Server) loop() {
 
 var errAuth = errors.New("socks: bad login")
 
-// accept reads the greeting, the login and the CONNECT request.
-func (s *Server) accept(c net.Conn) (string, error) {
+// SOCKS5 commands.
+const (
+	cmdConnect   = 1
+	cmdAssociate = 3
+)
+
+// accept reads the greeting, the login and the request, and returns the
+// command and its address.
+func (s *Server) accept(c net.Conn) (byte, string, error) {
 	var h [2]byte
 	if _, err := io.ReadFull(c, h[:]); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	if h[0] != 5 || h[1] == 0 {
-		return "", errors.New("socks: not SOCKS5")
+		return 0, "", errors.New("socks: not SOCKS5")
 	}
 	methods := make([]byte, h[1])
 	if _, err := io.ReadFull(c, methods); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	ok := false
 	for _, m := range methods {
@@ -131,84 +152,90 @@ func (s *Server) accept(c net.Conn) (string, error) {
 	}
 	if !ok {
 		_, _ = c.Write([]byte{5, 0xff})
-		return "", errAuth
+		return 0, "", errAuth
 	}
 	if _, err := c.Write([]byte{5, 2}); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	if _, err := io.ReadFull(c, h[:]); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	user := make([]byte, h[1])
 	if _, err := io.ReadFull(c, user); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	var n [1]byte
 	if _, err := io.ReadFull(c, n[:]); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	pass := make([]byte, n[0])
 	if _, err := io.ReadFull(c, pass); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	good := subtle.ConstantTimeCompare(user, []byte(s.User)) & subtle.ConstantTimeCompare(pass, []byte(s.Pass))
 	if h[0] != 1 || good != 1 {
 		_, _ = c.Write([]byte{1, 1})
-		return "", errAuth
+		return 0, "", errAuth
 	}
 	if _, err := c.Write([]byte{1, 0}); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	var r [4]byte
 	if _, err := io.ReadFull(c, r[:]); err != nil {
-		return "", err
+		return 0, "", err
 	}
-	if r[0] != 5 || r[1] != 1 {
+	if r[0] != 5 || (r[1] != cmdConnect && r[1] != cmdAssociate) {
 		_, _ = c.Write([]byte{5, 7, 0, 1, 0, 0, 0, 0, 0, 0})
-		return "", errors.New("socks: only CONNECT")
+		return 0, "", errors.New("socks: only CONNECT and UDP ASSOCIATE")
 	}
 	var host string
 	switch r[3] {
 	case 1:
 		var a [4]byte
 		if _, err := io.ReadFull(c, a[:]); err != nil {
-			return "", err
+			return 0, "", err
 		}
 		host = netip.AddrFrom4(a).String()
 	case 4:
 		var a [16]byte
 		if _, err := io.ReadFull(c, a[:]); err != nil {
-			return "", err
+			return 0, "", err
 		}
 		host = netip.AddrFrom16(a).String()
 	case 3:
 		if _, err := io.ReadFull(c, n[:]); err != nil {
-			return "", err
+			return 0, "", err
 		}
 		b := make([]byte, n[0])
 		if _, err := io.ReadFull(c, b); err != nil {
-			return "", err
+			return 0, "", err
 		}
 		host = string(b)
 	default:
-		return "", errors.New("socks: bad address")
+		return 0, "", errors.New("socks: bad address")
 	}
 	var pb [2]byte
 	if _, err := io.ReadFull(c, pb[:]); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	port := int(pb[0])<<8 | int(pb[1])
-	if port == 0 || host == "" {
-		return "", errors.New("socks: bad target")
+	// UDP ASSOCIATE may name 0.0.0.0:0 (the client does not know its
+	// address yet).
+	if r[1] == cmdConnect && (port == 0 || host == "") {
+		return 0, "", errors.New("socks: bad target")
 	}
-	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+	return r[1], net.JoinHostPort(host, strconv.Itoa(port)), nil
 }
 
 func (s *Server) serve(c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-	target, err := s.accept(c)
+	cmd, target, err := s.accept(c)
 	if err != nil {
+		return
+	}
+	if cmd == cmdAssociate {
+		s.associate(c)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

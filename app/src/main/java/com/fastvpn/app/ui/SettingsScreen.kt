@@ -168,7 +168,29 @@ fun SettingsScreen(
             } else {
                 stringResource(R.string.bypass_iran_hint)
             }
-            SwitchRow(Ic.location, stringResource(R.string.bypass_iran), iranHint, s.bypassIran, onChange = vm::setBypassIran)
+            // Iranian sites: directly (they see the real IP) or through the
+            // VPN, as a plain two-way choice with what each means.
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Sym(Ic.location, tint = MaterialTheme.colorScheme.primary, size = 20.dp)
+                    Spacer(Modifier.padding(start = 8.dp))
+                    Text(stringResource(R.string.iran_route_title), style = MaterialTheme.typography.bodyLarge)
+                }
+                Spacer(Modifier.height(8.dp))
+                Choices(
+                    listOf(
+                        true to stringResource(R.string.ob_iran_direct),
+                        false to stringResource(R.string.ob_iran_all),
+                    ),
+                    s.bypassIran, vm::setBypassIran,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(stringResource(R.string.iran_route_explain), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+                if (s.bypassIran) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(iranHint, style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+                }
+            }
             NavRow(
                 Ic.apps, stringResource(R.string.split_tunnel),
                 when (s.splitMode) {
@@ -236,6 +258,13 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(stringResource(R.string.chain_note), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+                    AnimatedVisibility(!ChainRules.carriesUdp(s.chainOuter)) {
+                        Row(Modifier.padding(top = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                            Sym(Ic.warning, tint = Brand.Amber, size = 18.dp)
+                            Spacer(Modifier.padding(start = 6.dp))
+                            Text(stringResource(R.string.chain_no_udp), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+                        }
+                    }
                 }
             }
         }

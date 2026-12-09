@@ -152,7 +152,7 @@ func configJSON(ctx context.Context, cs []Config, ports []int, user, pass string
 		inbounds = append(inbounds, map[string]any{
 			"tag": in, "listen": "127.0.0.1", "port": ports[i], "protocol": "socks",
 			"settings": map[string]any{
-				"auth": "password", "udp": false,
+				"auth": "password", "udp": true, "ip": "127.0.0.1",
 				"accounts": []any{map[string]any{"user": user, "pass": pass}},
 			},
 		})

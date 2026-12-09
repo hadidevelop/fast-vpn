@@ -14,6 +14,86 @@ object ChainRules {
     }
 
     fun ok(inner: ConnectionMode, outer: ChainOuter): Boolean = outer in outers(inner)
+
+    // Whether the outer hop carries UDP for the inner mode (core: chainUDP).
+    // MASQUE and WARP are IP tunnels; Psiphon and Tor carry TCP streams only.
+    fun carriesUdp(outer: ChainOuter): Boolean = outer == ChainOuter.MASQUE || outer == ChainOuter.WARP
+}
+
+// Xray configs whose transport to the server is UDP (mKCP, QUIC, XHTTP over
+// HTTP/3, and UDP-only protocols): they cannot go through an outer hop
+// without UDP (Psiphon, Tor).
+object XrayUdp {
+    private val udpSchemes = setOf("hysteria", "hysteria2", "hy2", "tuic", "wireguard", "wg")
+    private val udpNets = setOf("kcp", "mkcp", "quic")
+
+    fun usesUdp(link: String): Boolean {
+        val l = link.trim()
+        if (l.startsWith("{")) return jsonUsesUdp(l)
+        val scheme = l.substringBefore("://", "").lowercase()
+        if (scheme.isEmpty()) return false
+        if (scheme in udpSchemes) return true
+        val rest = l.substringAfter("://").substringBefore('#')
+        if (scheme == "vmess" && '?' !in rest) {
+            val json = b64(rest) ?: return false
+            return jsonFields(json)
+        }
+        val query = rest.substringAfter('?', "")
+        val params = query.split('&').mapNotNull {
+            val k = it.substringBefore('=').lowercase()
+            if (k.isEmpty()) null else k to pct(it.substringAfter('=', "")).lowercase()
+        }.toMap()
+        val net = params["type"] ?: params["network"] ?: params["net"] ?: ""
+        if (net in udpNets) return true
+        if (net == "xhttp" || net == "splithttp") return params["alpn"].orEmpty().split(',').any { it.trim() == "h3" }
+        return false
+    }
+
+    // vmess JSON: "net" and "alpn".
+    private fun jsonFields(j: String): Boolean {
+        val net = Regex("\"net\"\\s*:\\s*\"([^\"]*)\"").find(j)?.groupValues?.get(1)?.lowercase().orEmpty()
+        if (net in udpNets) return true
+        if (net == "xhttp" || net == "splithttp") {
+            val alpn = Regex("\"alpn\"\\s*:\\s*\"([^\"]*)\"").find(j)?.groupValues?.get(1)?.lowercase().orEmpty()
+            return alpn.split(',').any { it.trim() == "h3" }
+        }
+        return false
+    }
+
+    // An outbound JSON: streamSettings.network, and h3 in its alpn for XHTTP.
+    private fun jsonUsesUdp(j: String): Boolean {
+        val proto = Regex("\"protocol\"\\s*:\\s*\"([^\"]*)\"").find(j)?.groupValues?.get(1)?.lowercase().orEmpty()
+        if (proto in udpSchemes) return true
+        val net = Regex("\"network\"\\s*:\\s*\"([^\"]*)\"").find(j)?.groupValues?.get(1)?.lowercase().orEmpty()
+        if (net in udpNets) return true
+        if (net == "xhttp" || net == "splithttp") return Regex("\"h3\"").containsMatchIn(j)
+        return false
+    }
+
+    private fun pct(s: String): String = runCatching { java.net.URLDecoder.decode(s, "UTF-8") }.getOrDefault(s)
+
+    // Base64 (standard or URL alphabet, padding optional), without
+    // java.util.Base64 (API 26) or android.util (not in unit tests).
+    internal fun b64(text: String): String? {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        val out = java.io.ByteArrayOutputStream()
+        var buf = 0
+        var bits = 0
+        for (ch in text.trim()) {
+            val c = when (ch) { '-' -> '+'; '_' -> '/'; else -> ch }
+            if (c == '=') break
+            if (c.isWhitespace()) continue
+            val v = alphabet.indexOf(c)
+            if (v < 0) return null
+            buf = (buf shl 6) or v
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out.write((buf shr bits) and 0xff)
+            }
+        }
+        return runCatching { String(out.toByteArray(), Charsets.UTF_8) }.getOrNull()
+    }
 }
 
 // Two configs are the same when their links differ only in the name after #.
