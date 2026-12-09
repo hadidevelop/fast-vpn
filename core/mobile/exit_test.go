@@ -2,7 +2,13 @@ package mobile
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -63,13 +69,26 @@ type exitStub struct {
 	dialed []string
 }
 
+// newExitStub is a TLS server that, like the real sources, offers HTTP/2
+// by ALPN. The lookup trusts its certificate for every name, as it would a
+// real source's (no verification is turned off).
 func newExitStub(t *testing.T, h http.HandlerFunc) *exitStub {
 	t.Helper()
-	s := &exitStub{srv: httptest.NewTLSServer(h)}
+	cert, leaf := sourcesCert(t)
+	srv := httptest.NewUnstartedServer(h)
+	srv.EnableHTTP2 = true
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	srv.StartTLS()
+	s := &exitStub{srv: srv}
 	t.Cleanup(s.srv.Close)
-	old := http.DefaultTransport.(*http.Transport).TLSClientConfig
-	http.DefaultTransport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
-	t.Cleanup(func() { http.DefaultTransport.(*http.Transport).TLSClientConfig = old })
+	pool := x509.NewCertPool()
+	pool.AddCert(leaf)
+	old := exitRoots
+	exitRoots = pool
+	t.Cleanup(func() { exitRoots = old })
+	// Set up the default transport the way the running core has (its ALPN
+	// list then offers h2): the lookup must not inherit that.
+	_ = http.DefaultTransport.(*http.Transport).Clone()
 	return s
 }
 
@@ -184,4 +203,41 @@ func TestExitDirectRefusedWithVPN(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status %d, want 409 with the VPN on", rec.Code)
 	}
+}
+
+// sourcesCert is a self-signed certificate for every source's name and
+// address.
+func sourcesCert(t *testing.T) (tls.Certificate, *x509.Certificate) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "exit sources"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	for _, src := range exitSources {
+		h := hostOf(src.url)
+		if ip := net.ParseIP(h); ip != nil {
+			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+		} else {
+			tmpl.DNSNames = append(tmpl.DNSNames, h)
+		}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}, leaf
 }

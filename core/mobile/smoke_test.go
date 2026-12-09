@@ -4,6 +4,7 @@ package mobile
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -53,6 +54,20 @@ func smokeRequest(t *testing.T) tunRequest {
 	return req
 }
 
+// The phone's own address, asked directly as Home does with the VPN off.
+func TestSmokeExitDirect(t *testing.T) {
+	if os.Getenv("FASTVPN_SMOKE") == "" {
+		t.Skip("FASTVPN_SMOKE is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), exitTotal)
+	defer cancel()
+	e, err := lookupExit(ctx, exitDirectDial)
+	if err != nil {
+		t.Fatalf("exit address: %v", err)
+	}
+	t.Logf("exit %s %s %q from %s in %d ms", e.IP, e.Country, e.City, e.Source, e.MS)
+}
+
 func TestSmokeModes(t *testing.T) {
 	if os.Getenv("FASTVPN_SMOKE") == "" {
 		t.Skip("FASTVPN_SMOKE is not set")
@@ -71,6 +86,23 @@ func TestSmokeModes(t *testing.T) {
 			via = p.Via()
 		}
 		t.Logf("probe %d ms via=%q", ms, via)
+		// The address Home shows, asked through this session as the app
+		// asks it.
+		dial := func(ctx context.Context, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			return dialSession(ctx, s, addr, host, port, exitClient)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), exitTotal)
+		defer cancel()
+		e, err := lookupExit(ctx, dial)
+		if err != nil {
+			t.Errorf("exit address: %v", err)
+			return
+		}
+		t.Logf("exit %s %s %q from %s in %d ms", e.IP, e.Country, e.City, e.Source, e.MS)
 	}
 	for _, a := range []masque.Attempt{{HTTP2: true, SNI: masque.DefaultSNI}, {HTTP2: true, SNI: masque.OfficialSNI}, {SNI: masque.DefaultSNI}} {
 		t.Run("masque "+a.String(), func(t *testing.T) {

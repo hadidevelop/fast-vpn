@@ -3,6 +3,8 @@ package mobile
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -130,13 +132,7 @@ type exitAnswer struct {
 func lookupExit(ctx context.Context, dial exitDialer) (Exit, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = nil
-	tr.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) { return dial(ctx, addr) }
-	tr.DisableKeepAlives = true
-	tr.ForceAttemptHTTP2 = false
-	tr.TLSHandshakeTimeout = exitEach
-	tr.ResponseHeaderTimeout = exitEach
+	tr := exitTransport(dial)
 	defer tr.CloseIdleConnections()
 	client := &http.Client{
 		Transport: tr,
@@ -217,6 +213,36 @@ func lookupExit(ctx context.Context, dial exitDialer) (Exit, error) {
 		return Exit{}, errors.New("no source answered")
 	}
 	return Exit{}, errors.Join(errs...)
+}
+
+// exitRoots are the roots the lookup trusts; nil is the system's (on
+// Android, the ones useAndroidRoots points Go at). Tests set their own.
+var exitRoots *x509.CertPool
+
+// exitTransport is a fresh HTTP/1.1 transport over dial, with full
+// certificate checks.
+//
+// It is built from nothing on purpose. A clone of http.DefaultTransport
+// carries the default's TLS settings, whose ALPN list offers "h2" once the
+// default transport set itself up; with HTTP/2 not attempted on the clone
+// (needed for a custom dial), every server picked h2 and the client then
+// spoke HTTP/1.1 into it: "malformed HTTP response" from each source, so
+// no address was ever found, in any mode, since the chip came in.
+func exitTransport(dial exitDialer) *http.Transport {
+	return &http.Transport{
+		Proxy:       nil,
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) { return dial(ctx, addr) },
+		TLSClientConfig: &tls.Config{
+			RootCAs:    exitRoots,
+			MinVersion: tls.VersionTLS12,
+			NextProtos: []string{"http/1.1"},
+		},
+		ForceAttemptHTTP2:      false,
+		DisableKeepAlives:      true,
+		TLSHandshakeTimeout:    exitEach,
+		ResponseHeaderTimeout:  exitEach,
+		MaxResponseHeaderBytes: 32 << 10,
+	}
 }
 
 func sameAddr(a, b string) bool {

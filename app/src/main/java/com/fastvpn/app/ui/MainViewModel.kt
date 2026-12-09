@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.fastvpn.app.AppExitLookup
 import com.fastvpn.app.AppSettings
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.CoreStatus
@@ -199,15 +200,35 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 for (attempt in EXIT_BACKOFF_MS.indices) {
                     if (attempt > 0) delay(EXIT_BACKOFF_MS[attempt])
                     visible.first { it }
+                    AppExitLookup.log("ask #$attempt direct=${key.direct} mode=${key.mode} epoch=${key.epoch}")
+                    // The core asks through the VPN in every mode (or directly
+                    // with it off).
                     got = try {
-                        EngineCore.exit(key.direct).takeIf { ExitCheck.validIp(it.ip) }
+                        EngineCore.exit(key.direct).also { AppExitLookup.log("core: ${it.ip} ${it.country} ${it.city}") }
+                            .takeIf { ExitCheck.validIp(it.ip) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        AppExitLookup.log("core failed: ${e.javaClass.simpleName} ${e.message}")
                         null
+                    }
+                    // Apart from the core: from the app itself, directly with
+                    // the VPN off, over the VPN's network when Android allows
+                    // it while connected.
+                    if (got == null) {
+                        got = try {
+                            AppExitLookup.lookup(app, throughVpn = !key.direct)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AppExitLookup.log("app lookup failed: ${e.javaClass.simpleName} ${e.message}")
+                            null
+                        }
+                        AppExitLookup.log("app: ${got?.ip ?: "none"}")
                     }
                     if (got != null) break
                 }
+                AppExitLookup.log("shown: ${got?.ip ?: "failed"}")
                 if (key.direct) lastDirectAt = android.os.SystemClock.elapsedRealtime()
                 _exit.value = got?.let {
                     ExitUi.Ready(it.ip, ExitCheck.country(it.country), ExitCheck.city(it.city), key.direct)
