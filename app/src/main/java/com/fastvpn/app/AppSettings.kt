@@ -57,6 +57,9 @@ data class SettingsSnapshot(
     val autoReconnect: Boolean = true,
     val connectOnBoot: Boolean = false,
     val bypassIran: Boolean = true,
+    // The user has seen the choice for Iranian sites (onboarding, or the
+    // one-time question after an update).
+    val iranChoiceSeen: Boolean = false,
     val splitMode: SplitMode = SplitMode.OFF,
     val splitApps: Set<String> = emptySet(),
     val mozLocation: String = "",
@@ -178,6 +181,7 @@ object AppSettings {
         autoReconnect = prefs.getBoolean("auto_reconnect", true),
         connectOnBoot = prefs.getBoolean("connect_on_boot", false),
         bypassIran = prefs.getBoolean("bypass_iran", true),
+        iranChoiceSeen = prefs.getBoolean("iran_choice_seen", false),
         splitMode = enumOf("split_mode", SplitMode.OFF),
         splitApps = prefs.getStringSet("split_apps", emptySet()).orEmpty().toSet(),
         mozLocation = prefs.getString("moz_location", "").orEmpty(),
@@ -269,7 +273,8 @@ object AppSettings {
     fun setKillSwitch(on: Boolean) = edit { putBoolean("kill_switch", on) }
     fun setAutoReconnect(on: Boolean) = edit { putBoolean("auto_reconnect", on) }
     fun setConnectOnBoot(on: Boolean) = edit { putBoolean("connect_on_boot", on) }
-    fun setBypassIran(on: Boolean) = edit { putBoolean("bypass_iran", on) }
+    fun setBypassIran(on: Boolean) = edit { putBoolean("bypass_iran", on).putBoolean("iran_choice_seen", true) }
+    fun setIranChoiceSeen() = edit { putBoolean("iran_choice_seen", true) }
     fun setSplitMode(m: SplitMode) = edit { putString("split_mode", m.name) }
     fun setSplitApps(apps: Set<String>) = edit { putStringSet("split_apps", apps) }
     fun setWarpEndpoint(ep: String) = edit { putString("warp_endpoint", ep) }

@@ -61,6 +61,7 @@ import com.fastvpn.app.ui.LocalEffects
 import com.fastvpn.app.ui.HomeScreen
 import com.fastvpn.app.ui.MainViewModel
 import com.fastvpn.app.ui.Motion
+import com.fastvpn.app.ui.IranChoiceDialog
 import com.fastvpn.app.ui.OnboardingScreen
 import com.fastvpn.app.ui.ServersScreen
 import com.fastvpn.app.ui.SettingsScreen
@@ -222,6 +223,15 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
     }
 
     BackHandler(enabled = screen != Screen.HOME && screen != Screen.ONBOARDING) { back() }
+    // Once, after an update from a version without the question: Iranian
+    // sites go directly by default, which they see (the real IP), so the
+    // user chooses.
+    if (screen == Screen.HOME && settings.onboarded && !settings.iranChoiceSeen) {
+        IranChoiceDialog(
+            onAll = { vm.setBypassIran(false) },
+            onDirect = { if (settings.bypassIran) AppSettings.setIranChoiceSeen() else vm.setBypassIran(true) },
+        )
+    }
 
     val effects = LocalEffects.current
     AnimatedContent(
@@ -253,7 +263,8 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
         label = "screens",
     ) { s ->
         when (s) {
-            Screen.ONBOARDING -> OnboardingScreen(vm.engineAvailable) { mode ->
+            Screen.ONBOARDING -> OnboardingScreen(vm.engineAvailable, settings.bypassIran, vm::setBypassIran) { mode ->
+                AppSettings.setIranChoiceSeen()
                 AppSettings.setOnboarded()
                 AppSettings.setMode(mode)
                 if (mode == ConnectionMode.FIREFOX) openSignIn(Screen.HOME) else screen = Screen.HOME

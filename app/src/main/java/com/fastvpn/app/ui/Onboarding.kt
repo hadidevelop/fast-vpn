@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,9 +58,16 @@ import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 
 @Composable
-fun OnboardingScreen(engineAvailable: Boolean, onDone: (ConnectionMode) -> Unit) {
+fun OnboardingScreen(
+    engineAvailable: Boolean,
+    bypassIran: Boolean,
+    onIranChoice: (Boolean) -> Unit,
+    onDone: (ConnectionMode) -> Unit,
+) {
     val extra = LocalExtra.current
-    val pager = rememberPagerState { 3 }
+    // Pages: welcome, the two ways, Iranian sites (direct or through the
+    // VPN), then how to connect.
+    val pager = rememberPagerState { PAGES }
     val scope = rememberCoroutineScope()
     Column(
         Modifier
@@ -71,8 +80,9 @@ fun OnboardingScreen(engineAvailable: Boolean, onDone: (ConnectionMode) -> Unit)
     ) {
         Row(Modifier.fillMaxWidth()) {
             Spacer(Modifier.weight(1f))
-            if (pager.currentPage < 2) {
-                TextButton(onClick = { scope.launch { pager.animateScrollToPage(2) } }) { Text(stringResource(R.string.skip)) }
+            // Skipping still stops at the choice for Iranian sites.
+            if (pager.currentPage < IRAN_PAGE) {
+                TextButton(onClick = { scope.launch { pager.animateScrollToPage(IRAN_PAGE) } }) { Text(stringResource(R.string.skip)) }
             }
         }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { page ->
@@ -84,28 +94,49 @@ fun OnboardingScreen(engineAvailable: Boolean, onDone: (ConnectionMode) -> Unit)
                         alpha = 1f - offset.coerceIn(0f, 1f) * 0.6f
                         val s = 1f - offset.coerceIn(0f, 1f) * 0.12f
                         scaleX = s; scaleY = s
-                    },
+                    }
+                    // Small screens and large fonts scroll instead of clipping.
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
                 when (page) {
                     0 -> Hero { Image(painterResource(R.drawable.logo), null, Modifier.size(150.dp)) }
                     1 -> Hero { Sym(Ic.bolt, tint = Brand.Amber, size = 96.dp) }
+                    IRAN_PAGE -> Hero(small = true) { Sym(Ic.location, tint = Brand.Amber, size = 80.dp) }
                     else -> Hero { Sym(Ic.shieldLock, tint = MaterialTheme.colorScheme.primary, size = 104.dp) }
                 }
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(if (page == IRAN_PAGE) 16.dp else 28.dp))
                 Text(
-                    stringResource(listOf(R.string.ob1_title, R.string.ob2_title, R.string.ob3_title)[page]),
+                    stringResource(listOf(R.string.ob1_title, R.string.ob2_title, R.string.ob_iran_title, R.string.ob3_title)[page]),
                     style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    stringResource(listOf(R.string.ob1_body, R.string.ob2_body, R.string.ob3_body)[page]),
-                    style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
+                    stringResource(listOf(R.string.ob1_body, R.string.ob2_body, R.string.ob_iran_body, R.string.ob3_body)[page]),
+                    style = if (page == IRAN_PAGE) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
-                if (page == 2) {
+                if (page == IRAN_PAGE) {
+                    Spacer(Modifier.height(18.dp))
+                    ChoiceButton(Ic.shieldLock, stringResource(R.string.ob_iran_all), !bypassIran, true, stringResource(R.string.ob_iran_all_hint)) {
+                        onIranChoice(false)
+                        scope.launch { pager.animateScrollToPage(IRAN_PAGE + 1) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    ChoiceButton(Ic.location, stringResource(R.string.ob_iran_direct), bypassIran, true, stringResource(R.string.ob_iran_direct_hint)) {
+                        onIranChoice(true)
+                        scope.launch { pager.animateScrollToPage(IRAN_PAGE + 1) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        stringResource(R.string.ob_iran_later), style = MaterialTheme.typography.bodySmall,
+                        color = extra.muted, textAlign = TextAlign.Center,
+                    )
+                }
+                if (page == PAGES - 1) {
                     Spacer(Modifier.height(28.dp))
                     ChoiceButton(Ic.account, stringResource(R.string.ob_choose_mozilla), true, engineAvailable) { onDone(ConnectionMode.FIREFOX) }
                     Spacer(Modifier.height(12.dp))
@@ -114,7 +145,7 @@ fun OnboardingScreen(engineAvailable: Boolean, onDone: (ConnectionMode) -> Unit)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            repeat(3) { i ->
+            repeat(PAGES) { i ->
                 val selected = pager.currentPage == i
                 val w by animateDpAsState(if (selected) 28.dp else 8.dp, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow), label = "dot")
                 val c by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else extra.off, tween(350), label = "dotc")
@@ -122,7 +153,7 @@ fun OnboardingScreen(engineAvailable: Boolean, onDone: (ConnectionMode) -> Unit)
             }
         }
         Spacer(Modifier.height(18.dp))
-        if (pager.currentPage < 2) {
+        if (pager.currentPage < PAGES - 1) {
             Button(
                 onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
                 modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(18.dp),
@@ -133,13 +164,16 @@ fun OnboardingScreen(engineAvailable: Boolean, onDone: (ConnectionMode) -> Unit)
     }
 }
 
+private const val PAGES = 4
+private const val IRAN_PAGE = 2
+
 @Composable
-private fun Hero(content: @Composable () -> Unit) {
+private fun Hero(small: Boolean = false, content: @Composable () -> Unit) {
     val inf = rememberInfiniteTransition(label = "hero")
     val float by inf.animateFloat(-8f, 8f, infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "f")
     Box(
         Modifier
-            .size(240.dp)
+            .size(if (small) 150.dp else 240.dp)
             .graphicsLayer { translationY = float * density }
             .background(Brush.radialGradient(listOf(Brand.Violet.copy(alpha = 0.35f), Color.Transparent)), CircleShape),
         contentAlignment = Alignment.Center,
@@ -147,7 +181,7 @@ private fun Hero(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun ChoiceButton(@DrawableRes icon: Int, text: String, primary: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun ChoiceButton(@DrawableRes icon: Int, text: String, primary: Boolean, enabled: Boolean, hint: String? = null, onClick: () -> Unit) {
     val extra = LocalExtra.current
     Row(
         Modifier
@@ -165,9 +199,37 @@ private fun ChoiceButton(@DrawableRes icon: Int, text: String, primary: Boolean,
     ) {
         Sym(icon, tint = if (primary) Color.White else MaterialTheme.colorScheme.primary, size = 26.dp)
         Spacer(Modifier.width(14.dp))
-        Text(
-            text, style = MaterialTheme.typography.titleMedium,
-            color = if (primary) Color.White else MaterialTheme.colorScheme.onSurface,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text, style = MaterialTheme.typography.titleMedium,
+                color = if (primary) Color.White else MaterialTheme.colorScheme.onSurface,
+            )
+            if (hint != null) {
+                Text(
+                    hint, style = MaterialTheme.typography.bodySmall,
+                    color = if (primary) Color.White.copy(alpha = 0.85f) else extra.muted,
+                )
+            }
+        }
     }
+}
+
+// The choice for Iranian sites, asked once of users who updated from a
+// version that did not ask it in onboarding.
+@Composable
+fun IranChoiceDialog(onAll: () -> Unit, onDirect: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = {},
+        icon = { Sym(Ic.location, tint = Brand.Amber) },
+        title = { Text(stringResource(R.string.iran_choice_dialog_title), textAlign = TextAlign.Center) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(stringResource(R.string.ob_iran_body), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                Text(stringResource(R.string.ob_iran_later), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+            }
+        },
+        confirmButton = { TextButton(onClick = onAll) { Text(stringResource(R.string.ob_iran_all)) } },
+        dismissButton = { TextButton(onClick = onDirect) { Text(stringResource(R.string.iran_choice_keep)) } },
+    )
 }
