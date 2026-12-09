@@ -1,0 +1,57 @@
+diff --git a/.github/workflows/build-apk.yml b/.github/workflows/build-apk.yml
+index 1bdf10a..b53c752 100644
+--- a/.github/workflows/build-apk.yml
++++ b/.github/workflows/build-apk.yml
+@@ -96,10 +96,15 @@ jobs:
+       - name: Build core for Android
+         env:
+           CORE_VERSION: ${{ env.VERSION_NAME }}
++          # Public half of the update key (repository variable, not a
++          # secret): the core checks the signed public-subs.json with it.
++          # Unset: the app keeps its built-in list of public subscriptions.
++          FASTVPN_UPDATE_PUBKEY: ${{ vars.FASTVPN_UPDATE_PUBKEY }}
+         run: bash scripts/build-core.sh $ABIS
+ 
+-      - name: Fetch Tor and Xray, build Psiphon
+-        run: bash scripts/fetch-natives.sh tor xray psiphon -- $ABIS
++      # Psiphon is a library inside libfastcore.so since 3.9.2 (no libpsiphon.so).
++      - name: Fetch Tor and Xray
++        run: bash scripts/fetch-natives.sh tor xray -- $ABIS
+ 
+       - name: Lint and build signed release APKs
+         env:
+@@ -147,7 +152,7 @@ jobs:
+             unzip -l "$apk" | grep -qE 'META-INF/[^/]+\.(RSA|EC|DSA)$' || { echo "::error::$apk has no JAR signature"; fail=1; }
+             unzip -l "$apk" | grep -q 'libfastcore.so' || { echo "::error::$apk has no core"; fail=1; }
+             echo "$out" | grep -qi "certificate SHA-256 digest: $CERT_SHA256" || { echo "::error::$apk is not signed with the release key"; fail=1; }
+-            for lib in libtor.so libxray.so libpsiphon.so; do
++            for lib in libtor.so libxray.so; do
+               unzip -l "$apk" | grep -q "$lib" || { echo "::error::$apk has no $lib"; fail=1; }
+             done
+           done
+@@ -213,7 +218,6 @@ jobs:
+           curl -fsSL -o "$RUNNER_TEMP/x.zip" https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip
+           echo "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82  $RUNNER_TEMP/x.zip" | sha256sum -c -
+           unzip -p "$RUNNER_TEMP/x.zip" xray > "$RUNNER_TEMP/bin/xray" && chmod 755 "$RUNNER_TEMP/bin/xray"
+-          PSIPHON_HOST_OUT="$RUNNER_TEMP/bin/psiphon-tunnel-core" bash scripts/fetch-natives.sh psiphon -- x86_64
+           (cd core && go build -o "$RUNNER_TEMP/bin/dnstt-server" www.bamsoftware.com/git/dnstt.git/dnstt-server)
+           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+       - name: Local dnstt server
+@@ -264,7 +268,7 @@ jobs:
+           path: ${{ runner.temp }}/smoke.txt
+ 
+   # The same smoke test built for Android and run in an x86_64 emulator, with
+-  # the Android builds of libtor.so, libxray.so and libpsiphon.so beside it:
++  # the Android builds of libtor.so and libxray.so beside it (Psiphon is in the core):
+   # bionic's resolver, Android's CA folders and tor's dlopen are the real ones.
+   android-smoke:
+     runs-on: ubuntu-24.04
+@@ -283,7 +287,7 @@ jobs:
+           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+       - name: Build the test for Android x86_64
+         run: |
+-          bash scripts/fetch-natives.sh tor xray psiphon -- x86_64
++          bash scripts/fetch-natives.sh tor xray -- x86_64
+           mkdir -p fv && cp app/src/main/jniLibs/x86_64/*.so fv/
+           tc="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+           (cd core && CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC="$tc/x86_64-linux-android24-clang" \
