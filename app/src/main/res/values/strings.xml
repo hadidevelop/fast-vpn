@@ -381,6 +381,9 @@
     <string name="update_notif_ready">نسخهٔ %1$s آماده است</string>
     <string name="update_notif_ready_vpn">برای نصب بزنید. VPN لحظه‌ای قطع و پس از نصب دوباره وصل می‌شود.</string>
     <string name="update_notif_ready_text">برای نصب بزنید.</string>
+    <string name="update_progress_channel">دریافت به‌روزرسانی</string>
+    <string name="update_notif_downloading">در حال دریافت نسخهٔ %1$s</string>
+    <string name="update_notif_progress">%1$s از %2$s</string>
     <string name="update_err_install">نصب انجام نشد</string>
     <string name="exit_ip">آی‌پی</string>
     <string name="exit_ip_copied">آی‌پی کپی شد</string>

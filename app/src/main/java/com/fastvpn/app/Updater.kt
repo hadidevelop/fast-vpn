@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -223,8 +224,11 @@ object Updater {
                         commit(app, ready.first, ready.second)
                     } else {
                         val release = releaseOf(st) ?: return@launch checkNow(app, manual = true)
-                        val file = download(app, release)
-                        commit(app, release, file)
+                        // Downloaded apart from the screen (UpdateWorker), so
+                        // leaving the app does not stop it; it installs when
+                        // done, since the user asked.
+                        prefs.edit().putBoolean(KEY_INSTALL_AFTER, true).apply()
+                        startDownload(app, release, manual = true)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -290,10 +294,8 @@ object Updater {
             lastRelease = release
             _state.value = UpdateState.Available(release)
             if (manual || !_autoUpdate.value) return
-            download(app, release)
-            _state.value = UpdateState.Ready(release)
-            // Not while someone uses the app: when it leaves the screen.
-            if (!foreground) installQuietly()
+            // The download itself runs apart from the app (UpdateWorker).
+            startDownload(app, release, manual = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: UpdateException) {
@@ -926,6 +928,104 @@ object Updater {
         val again = prefs.getBoolean(KEY_RECONNECT, false)
         prefs.edit().remove(KEY_RECONNECT).apply()
         return again
+    }
+
+    // The download, by UpdateWorker
+
+    enum class WorkOutcome { DONE, RETRY, FAILED }
+
+    private const val KEY_INSTALL_AFTER = "install_after_download"
+
+    // Network trouble is tried again by WorkManager, with growing pauses, up
+    // to this many runs; the next check or a Retry starts again from what
+    // arrived.
+    private const val MAX_WORK_RUNS = 8
+
+    private val downloadLock = kotlinx.coroutines.sync.Mutex()
+
+    private fun startDownload(app: Context, release: UpdateRelease, manual: Boolean) {
+        lastRelease = release
+        prefs.edit()
+            .putString("dl_version", release.version)
+            .putString("dl_name", release.apkName)
+            .putString("dl_url", release.apkUrl)
+            .putString("dl_sums", release.sumsUrl)
+            .putLong("dl_size", release.apkSize)
+            .apply()
+        if (_state.value !is UpdateState.Downloading) {
+            _state.value = UpdateState.Downloading(release, 0, release.apkSize.takeIf { it > 0 } ?: -1)
+        }
+        UpdateWorker.enqueue(app, release.version, manual)
+    }
+
+    // The release being downloaded, also after the process was ended and
+    // the worker started it again.
+    private fun downloadRelease(): UpdateRelease? {
+        releaseOf(_state.value)?.let { return it }
+        val version = prefs.getString("dl_version", null) ?: return null
+        val name = prefs.getString("dl_name", null) ?: return null
+        val url = prefs.getString("dl_url", null) ?: return null
+        val sums = prefs.getString("dl_sums", null) ?: return null
+        if (UpdateLogic.compareVersions(version, BuildConfig.VERSION_NAME) <= 0) return null
+        return UpdateRelease(version, name, url, prefs.getLong("dl_size", 0), sums)
+    }
+
+    // The body of UpdateWorker: downloads and verifies the release, then
+    // installs it (a tap asked for it) or offers it (auto-update).
+    internal suspend fun runDownloadWork(context: Context, manual: Boolean, runs: Int): WorkOutcome {
+        init(context)
+        val app = context.applicationContext
+        return downloadLock.withLock {
+            val release = downloadRelease() ?: try {
+                latest(app)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@withLock if (runs < MAX_WORK_RUNS) WorkOutcome.RETRY else WorkOutcome.FAILED
+            } ?: return@withLock WorkOutcome.DONE
+            lastRelease = release
+            try {
+                val file = download(app, release)
+                _state.value = UpdateState.Ready(release)
+                val install = manual || prefs.getBoolean(KEY_INSTALL_AFTER, false)
+                prefs.edit().remove(KEY_INSTALL_AFTER).apply()
+                if (install) {
+                    try {
+                        commit(app, release, file)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: UpdateException) {
+                        _state.value = UpdateState.Failed(e.messageRes, e.message.orEmpty())
+                    } catch (e: Exception) {
+                        _state.value = UpdateState.Failed(R.string.update_err_install, e.message.orEmpty())
+                    }
+                } else if (!foreground) {
+                    // Nobody looks at the app: installs now with the VPN off,
+                    // else a notification offers it.
+                    installQuietly()
+                }
+                WorkOutcome.DONE
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UpdateException) {
+                val network = e.messageRes == R.string.update_err_network || e.messageRes == R.string.update_err_download
+                if (network && runs < MAX_WORK_RUNS) {
+                    // Shown as paused at what arrived; WorkManager tries again.
+                    WorkOutcome.RETRY
+                } else {
+                    prefs.edit().remove(KEY_INSTALL_AFTER).apply()
+                    _state.value = UpdateState.Failed(e.messageRes, e.message.orEmpty())
+                    WorkOutcome.FAILED
+                }
+            } catch (e: Exception) {
+                if (runs < MAX_WORK_RUNS) {
+                    WorkOutcome.RETRY
+                } else {
+                    _state.value = UpdateState.Failed(R.string.update_err_download, e.message.orEmpty())
+                    WorkOutcome.FAILED
+                }
+            }
+        }
     }
 
     // Notifications

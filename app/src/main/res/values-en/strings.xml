@@ -368,6 +368,9 @@
     <string name="update_notif_ready">Version %1$s is ready</string>
     <string name="update_notif_ready_vpn">Tap to install. The VPN drops for a moment and reconnects after the update.</string>
     <string name="update_notif_ready_text">Tap to install.</string>
+    <string name="update_progress_channel">Update download</string>
+    <string name="update_notif_downloading">Downloading version %1$s</string>
+    <string name="update_notif_progress">%1$s of %2$s</string>
     <string name="update_err_install">Installation failed</string>
     <string name="exit_ip">IP address</string>
     <string name="exit_ip_copied">IP address copied</string>

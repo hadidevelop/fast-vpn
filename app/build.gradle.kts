@@ -116,6 +116,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     // ProcessLifecycleOwner: a ready update installs when the app leaves the screen.
     implementation("androidx.lifecycle:lifecycle-process:2.11.0")
+    // The update download, as a foreground worker that outlives the screen.
+    implementation("androidx.work:work-runtime-ktx:2.11.2")
     implementation("androidx.webkit:webkit:1.17.1")
     implementation("com.google.zxing:core:3.5.3")
 
