@@ -34,6 +34,9 @@ data class XrayConfig(val link: String, val name: String, val protocol: String =
 // MASQUE transport: auto, HTTP/2 or HTTP/3.
 enum class MasqueTransport(val wire: String) { AUTO("auto"), H2("h2"), H3("h3") }
 
+// The outer hop of a mode chain (ChainRules). Firefox mode is never one.
+enum class ChainOuter(val wire: String) { MASQUE("masque"), WARP("warp"), PSIPHON("psiphon"), TOR("tor") }
+
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class Language { SYSTEM, FA, EN }
@@ -74,7 +77,14 @@ data class SettingsSnapshot(
     // The saved configs (up to 400) are read apart from the main thread;
     // until then xrayConfigs is empty and this is false.
     val xrayLoaded: Boolean = false,
-    val xraySubs: List<String> = Config.FREE_SUBS,
+    // The user's own subscription addresses.
+    val xraySubs: List<String> = emptyList(),
+    // The public subscriptions (Config.PUBLIC_SUBS, by id) the user turned on,
+    // and whether the user has read the warning about them.
+    val publicSubs: Set<String> = emptySet(),
+    val publicSubsWarned: Boolean = false,
+    // When the subscriptions were last downloaded (ms), 0 never.
+    val subsUpdatedAt: Long = 0L,
     val xrayPick: String = "",
     val psiphonRegion: String = "",
     val dnsttDomain: String = "",
@@ -94,7 +104,19 @@ data class SettingsSnapshot(
     val sshPayload: String = "",
     val sshHostKey: String = "",
     val ipCheck: IpCheck = IpCheck.ALL,
+    // A mode chain: chainInner (Xray, Psiphon or Tor) through chainOuter.
+    val chainOn: Boolean = false,
+    val chainInner: ConnectionMode = ConnectionMode.XRAY,
+    val chainOuter: ChainOuter = ChainOuter.MASQUE,
 ) {
+    // The chain in use for the chosen mode, or null.
+    val activeChain: ChainOuter?
+        get() = chainOuter.takeIf { chainOn && mode == chainInner && ChainRules.ok(chainInner, chainOuter) }
+
+    // Every subscription address to download: the user's, then the public ones on.
+    val allSubs: List<String>
+        get() = (xraySubs + Config.PUBLIC_SUBS.filter { it.id in publicSubs }.map { it.url }).distinct()
+
     val dnsttConfigured: Boolean get() = dnsttDomain.isNotBlank() && dnsttPubKey.isNotBlank()
     val sshConfigured: Boolean get() = sshHost.isNotBlank() && sshUser.isNotBlank() && (sshPass.isNotEmpty() || sshKey.isNotBlank())
 }
@@ -123,6 +145,7 @@ object AppSettings {
         if (::prefs.isInitialized) return
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         secret = context.applicationContext.getSharedPreferences("private", Context.MODE_PRIVATE)
+        migrateSubs()
         _state.value = read()
         io.execute {
             val list = readConfigs(secret.getString("xray_configs", null))
@@ -168,7 +191,10 @@ object AppSettings {
         torOverMasque = prefs.getBoolean("tor_over_masque", false),
         xrayConfigs = configs,
         xrayLoaded = configsRead.count == 0L,
-        xraySubs = prefs.getString("xray_subs", null)?.let { t -> t.split('\n').filter { it.isNotBlank() } } ?: Config.FREE_SUBS,
+        xraySubs = prefs.getString("xray_subs", null)?.let { t -> t.split('\n').filter { it.isNotBlank() } }.orEmpty(),
+        publicSubs = prefs.getStringSet("public_subs", emptySet()).orEmpty().filter { id -> Config.PUBLIC_SUBS.any { it.id == id } }.toSet(),
+        publicSubsWarned = prefs.getBoolean("public_subs_warned", false),
+        subsUpdatedAt = prefs.getLong("subs_updated_at", 0L),
         xrayPick = secret.getString("xray_pick", "").orEmpty(),
         psiphonRegion = prefs.getString("psiphon_region", "").orEmpty(),
         dnsttDomain = prefs.getString("dnstt_domain", "").orEmpty(),
@@ -188,7 +214,23 @@ object AppSettings {
         sshPayload = prefs.getString("ssh_payload", "").orEmpty(),
         sshHostKey = prefs.getString("ssh_host_key", "").orEmpty(),
         ipCheck = enumOf("ip_check", IpCheck.ALL),
+        chainOn = prefs.getBoolean("chain_on", false),
+        chainInner = enumOf("chain_inner", ConnectionMode.XRAY).takeIf { it in ChainRules.inners } ?: ConnectionMode.XRAY,
+        chainOuter = enumOf("chain_outer", ChainOuter.MASQUE),
     )
+
+    // Before 3.9 the free lists were in the user's subscriptions, on by
+    // default. They are now public subscriptions of their own: whoever had
+    // them keeps them on (and sees the warning once).
+    private fun migrateSubs() {
+        if (prefs.getBoolean("subs_migrated_39", false)) return
+        val old = prefs.getString("xray_subs", null)?.split('\n')?.filter { it.isNotBlank() }
+        val hadFree = old == null || old.any { it in Config.FREE_SUBS }
+        val e = prefs.edit()
+        e.putString("xray_subs", old.orEmpty().filter { it !in Config.FREE_SUBS }.joinToString("\n"))
+        if (hadFree) e.putStringSet("public_subs", Config.PUBLIC_SUBS.filter { it.url in Config.FREE_SUBS }.map { it.id }.toSet())
+        e.putBoolean("subs_migrated_39", true).apply()
+    }
 
     private fun readConfigs(text: String?): List<XrayConfig> {
         if (text.isNullOrBlank()) return emptyList()
@@ -248,7 +290,7 @@ object AppSettings {
     fun updateXrayConfigs(change: (List<XrayConfig>) -> List<XrayConfig>) {
         if (configsRead.count != 0L) configsRead.await()
         val next = synchronized(this) {
-            val list = change(configs).distinctBy { it.link }.take(MAX_CONFIGS)
+            val list = change(configs).distinctBy { XrayDedup.key(it.link) }.take(MAX_CONFIGS)
             configs = list
             _state.update { it.copy(xrayConfigs = list, xrayLoaded = true) }
             list
@@ -263,6 +305,16 @@ object AppSettings {
     fun setXrayConfigs(list: List<XrayConfig>) = updateXrayConfigs { list }
     fun setXrayPick(link: String) = editSecret { putString("xray_pick", link) }
     fun setXraySubs(subs: List<String>) = edit { putString("xray_subs", subs.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")) }
+    fun setPublicSubs(ids: Set<String>) = edit { putStringSet("public_subs", ids.filter { id -> Config.PUBLIC_SUBS.any { it.id == id } }.toSet()) }
+    fun setPublicSubsWarned() = edit { putBoolean("public_subs_warned", true) }
+    fun setSubsUpdatedAt(t: Long) = edit { putLong("subs_updated_at", t) }
+
+    fun setChain(on: Boolean, inner: ConnectionMode, outer: ChainOuter) = edit {
+        putBoolean("chain_on", on && ChainRules.ok(inner, outer))
+        putString("chain_inner", inner.name)
+        putString("chain_outer", outer.name)
+    }
+
     fun setPsiphonRegion(region: String) = edit { putString("psiphon_region", region) }
     fun setIpCheck(c: IpCheck) = edit { putString("ip_check", c.name) }
 
@@ -289,7 +341,7 @@ object AppSettings {
         }
     }
 
-    private const val MAX_CONFIGS = 400
+    const val MAX_CONFIGS = 400
 
     fun setShare(port: Int, user: String, pass: String) {
         secret.edit().putString("share_user", user).putString("share_pass", pass).apply()

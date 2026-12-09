@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.AppSettings
 import com.fastvpn.app.Config
+import com.fastvpn.app.ChainOuter
+import com.fastvpn.app.ChainRules
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.IpCheck
 import com.fastvpn.app.Language
@@ -192,6 +195,51 @@ fun SettingsScreen(
             NavRow(Ic.key, stringResource(R.string.mode_ssh), if (s.sshConfigured) s.sshHost else stringResource(R.string.not_set_up)) { onMode(ConnectionMode.SSH) }
         }
 
+        // Mode chains: one mode carried through another. Firefox mode is in
+        // neither list.
+        SectionTitle(stringResource(R.string.chain_section))
+        Card {
+            val avail by vm.modesState.available.collectAsStateWithLifecycle()
+            val inners = ChainRules.inners.filter {
+                when (it) {
+                    ConnectionMode.XRAY -> avail.xray
+                    ConnectionMode.PSIPHON -> avail.psiphon
+                    ConnectionMode.TOR -> avail.tor
+                    else -> false
+                }
+            }
+            SwitchRow(Ic.shieldLock, stringResource(R.string.chain_title), stringResource(R.string.chain_hint), s.chainOn, enabled = inners.isNotEmpty()) { on ->
+                val inner = s.chainInner.takeIf { it in inners } ?: inners.firstOrNull() ?: return@SwitchRow
+                val outer = s.chainOuter.takeIf { ChainRules.ok(inner, it) } ?: ChainRules.outers(inner).first()
+                vm.setChain(on, inner, outer)
+            }
+            AnimatedVisibility(s.chainOn && inners.isNotEmpty()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(stringResource(R.string.chain_inner), style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(8.dp))
+                    Choices(
+                        inners.map { it to modeLabel(it) },
+                        s.chainInner,
+                        { inner ->
+                            val outer = s.chainOuter.takeIf { ChainRules.ok(inner, it) } ?: ChainRules.outers(inner).first()
+                            vm.setChain(true, inner, outer)
+                        },
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(stringResource(R.string.chain_outer), style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(8.dp))
+                    Choices(
+                        ChainRules.outers(s.chainInner).filter { it != ChainOuter.PSIPHON || avail.psiphon }.filter { it != ChainOuter.TOR || avail.tor }
+                            .map { it to chainOuterName(it) },
+                        s.chainOuter,
+                        { vm.setChain(true, s.chainInner, it) },
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(stringResource(R.string.chain_note), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+                }
+            }
+        }
+
         SectionTitle(stringResource(R.string.masque_section))
         Card {
             Column(Modifier.padding(16.dp)) {
@@ -280,7 +328,8 @@ fun SettingsScreen(
 
         SectionTitle(stringResource(R.string.about))
         Card {
-            NavRow(Ic.info, stringResource(R.string.about), onClick = onAbout)
+            val update by com.fastvpn.app.Updater.availableVersion.collectAsStateWithLifecycle()
+            NavRow(Ic.info, stringResource(R.string.about), if (update.isNotEmpty()) stringResource(R.string.update_notif_new, update) else null, onClick = onAbout)
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -397,4 +446,12 @@ private fun LeakRow(title: String, verdict: LeakTest.Verdict, lines: List<String
         }
         lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted) }
     }
+}
+
+@Composable
+private fun modeLabel(m: ConnectionMode): String = when (m) {
+    ConnectionMode.XRAY -> stringResource(R.string.mode_xray)
+    ConnectionMode.PSIPHON -> stringResource(R.string.mode_psiphon)
+    ConnectionMode.TOR -> stringResource(R.string.mode_tor)
+    else -> m.name
 }

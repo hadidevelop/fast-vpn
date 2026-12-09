@@ -12,6 +12,9 @@ import com.fastvpn.app.SettingsSnapshot
 import com.fastvpn.app.TorTransport
 import com.fastvpn.app.VpnControl
 import com.fastvpn.app.XrayConfig
+import com.fastvpn.app.XrayDedup
+import com.fastvpn.app.SubUrl
+import com.fastvpn.app.ChainOuter
 import com.fastvpn.app.XrayPingEvent
 import com.fastvpn.app.XrayResult
 import com.google.zxing.BinaryBitmap
@@ -140,7 +143,9 @@ fun MainViewModel.pickXray(link: String) {
 
 fun MainViewModel.addXraySub(url: String) {
     val u = url.trim()
-    if (!u.startsWith("https://") && !u.startsWith("http://")) {
+    // HTTPS only: a subscription read in clear could be changed on the way
+    // and hand the phone someone else's servers.
+    if (!SubUrl.valid(u)) {
         say(R.string.xray_sub_invalid)
         return
     }
@@ -152,25 +157,44 @@ fun MainViewModel.removeXraySub(url: String) {
     AppSettings.setXraySubs(settings.value.xraySubs.filter { it != url })
 }
 
-// Downloads every subscription; their configs replace the ones they gave before.
+// Turns a public subscription on or off; on fetches the lists.
+fun MainViewModel.setPublicSub(id: String, on: Boolean) {
+    val now = settings.value.publicSubs
+    AppSettings.setPublicSubs(if (on) now + id else now - id)
+    if (on) refreshXraySubs()
+}
+
+// Downloads every subscription (the user's, then the public ones that are
+// on); their configs replace the ones they gave before, the user's own
+// configs first, duplicates dropped, at most AppSettings.MAX_CONFIGS.
 fun MainViewModel.refreshXraySubs() {
     if (modesState._xrayBusy.value) return
+    val subs = settings.value.allSubs
+    if (subs.isEmpty()) return
     viewModelScope.launch {
         modesState._xrayBusy.value = true
         try {
             EngineCore.ensureStarted(application)
-            val got = ArrayList<XrayConfig>()
+            val got = ArrayList<List<XrayConfig>>()
             var failed = 0
-            for (u in settings.value.xraySubs) {
+            for (u in subs) {
                 val p = runCatching { EngineCore.xrayFetch(u) }.getOrNull()
-                if (p == null || p.configs.isEmpty()) failed++ else got += p.configs
+                if (p == null || p.configs.isEmpty()) failed++ else got += p.configs.map { it.copy(fromSub = true) }
             }
             if (got.isNotEmpty()) {
-                AppSettings.updateXrayConfigs { list -> list.filter { !it.fromSub } + got.map { it.copy(fromSub = true) } }
-                say(R.string.xray_subs_updated, got.size)
+                val fresh = XrayDedup.merge(got, AppSettings.MAX_CONFIGS)
+                AppSettings.updateXrayConfigs { list -> XrayDedup.merge(listOf(list.filter { !it.fromSub }, fresh), AppSettings.MAX_CONFIGS) }
+                AppSettings.setSubsUpdatedAt(System.currentTimeMillis())
+                say(R.string.xray_subs_updated, fresh.size)
+                // The new list is measured at once and sorts itself as the
+                // figures come in.
+                modesState._results.value = emptyMap()
+                pingXray()
             } else if (failed > 0) {
                 say(R.string.xray_subs_failed)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             sayError(e)
         } finally {
@@ -227,6 +251,13 @@ fun MainViewModel.dropFailedXray() {
     val res = modesState._results.value
     if (res.isEmpty()) return
     AppSettings.updateXrayConfigs { list -> list.filter { (res[it.link]?.ping ?: 1) > 0 } }
+}
+
+// Mode chains: the inner mode becomes the chosen mode.
+fun MainViewModel.setChain(on: Boolean, inner: ConnectionMode, outer: ChainOuter) {
+    AppSettings.setChain(on, inner, outer)
+    if (on) AppSettings.setMode(inner)
+    if (vpn.value.mode == inner || on) VpnControl.restartIfRunning(application)
 }
 
 // Tor

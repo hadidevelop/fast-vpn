@@ -34,6 +34,8 @@ object ModeRequest {
                     .put("payload", s.sshPayload).put("host_key", s.sshHostKey),
             )
         }
+        // A chain: the chosen mode through an outer hop (never Firefox).
+        s.activeChain?.let { j.put("chain", JSONObject().put("outer", it.wire)) }
         return j
     }
 }

@@ -274,7 +274,6 @@
     <string name="xray_subs_updated">%1$d کانفیگ از اشتراک‌ها گرفته شد</string>
     <string name="xray_subs_failed">اشتراک‌ها دریافت نشدند.</string>
     <string name="xray_none_working">هیچ کانفیگی ترافیک را رد نکرد.</string>
-    <string name="xray_free_notice">سرورهای رایگان را داوطلبان ناشناس اداره می‌کنند؛ برای کارهای حساس از آن‌ها استفاده نکنید.</string>
     <string name="xray_add">افزودن کانفیگ</string>
     <string name="xray_paste">چسباندن از کلیپ‌بورد</string>
     <string name="xray_paste_hint">لینک‌های vless، vmess، trojan، ss یا JSON</string>
@@ -283,11 +282,9 @@
     <string name="xray_file">باز کردن فایل</string>
     <string name="xray_file_hint">فایل متنی، JSON یا NapsternetV (.npvt) بدون قفل</string>
     <string name="xray_subs">اشتراک‌ها</string>
-    <string name="xray_free_sub">فهرست رایگان (PulseConfigs)</string>
     <string name="xray_sub_url">نشانی اشتراک</string>
     <string name="xray_update">به‌روزرسانی</string>
     <string name="add">افزودن</string>
-    <string name="xray_free_restore">افزودن دوباره فهرست رایگان</string>
     <string name="xray_configs">کانفیگ‌ها (%1$d)</string>
     <string name="xray_ping_all">پینگ همه</string>
     <string name="xray_ping_stop">توقف (%1$d از %2$d)</string>
@@ -425,4 +422,22 @@
     <string name="crash_hint">این گزارش فقط روی گوشی شماست و خودبه‌خود جایی فرستاده نمی‌شود</string>
     <string name="exit_last">آخرین</string>
     <string name="exit_via">از %1$s</string>
+    <!-- 3.9.0 -->
+    <string name="cancel">انصراف</string>
+    <string name="update_notif_new">نسخه جدید %1$s آماده است</string>
+    <string name="update_notif_new_text">برای دیدن و نصب به‌روزرسانی بزنید.</string>
+    <string name="xray_update_subs">به‌روزرسانی اشتراک‌ها</string>
+    <string name="xray_subs_last">آخرین به‌روزرسانی: %1$s</string>
+    <string name="xray_subs_never">هنوز به‌روزرسانی نشده است. برای به‌روزرسانی، فهرست را به پایین بکشید.</string>
+    <string name="public_subs">ساب‌های عمومی</string>
+    <string name="public_subs_notice">فهرست‌های رایگانی که دیگران در گیت‌هاب منتشر می‌کنند. خاموش‌اند تا خودتان روشنشان کنید.</string>
+    <string name="public_subs_warn_title">سرورهای عمومی ناشناس</string>
+    <string name="public_subs_warn_body">این ساب‌ها را اشخاص ثالث ناشناس جمع‌آوری و منتشر می‌کنند و سرورهایشان را نمی‌شناسیم. هیچ تضمینی برای حریم خصوصی، امنیت یا پایداری آن‌ها نیست و گردانندهٔ سرور می‌تواند ترافیک رمزنشده را ببیند. برای ورود به حساب‌های حساس (بانک، ایمیل، پیام‌رسان‌ها) از آن‌ها استفاده نکنید.</string>
+    <string name="public_subs_warn_ok">متوجه شدم، روشن کن</string>
+    <string name="chain_section">ترکیب حالت‌ها</string>
+    <string name="chain_title">ترکیب حالت‌ها</string>
+    <string name="chain_hint">یک حالت را از درون حالت دیگری عبور دهید؛ مثلاً Xray از راه MASQUE.</string>
+    <string name="chain_inner">حالت درونی (مقصد نهایی)</string>
+    <string name="chain_outer">حالت بیرونی (مسیر رسیدن به سرور)</string>
+    <string name="chain_note">حالت درونی سرورهایش را از راه حالت بیرونی می‌بیند. اتصال کندتر می‌شود. در Xray فقط انتقال‌های TCP (مثل TCP، WS، gRPC، XHTTP) از این راه کار می‌کنند. حالت Firefox در ترکیب نیست.</string>
 </resources>

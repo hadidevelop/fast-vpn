@@ -261,7 +261,6 @@
     <string name="xray_subs_updated">%1$d configs from the subscriptions</string>
     <string name="xray_subs_failed">The subscriptions could not be downloaded.</string>
     <string name="xray_none_working">No config carried traffic.</string>
-    <string name="xray_free_notice">Free servers are run by unknown volunteers; do not use them for anything sensitive.</string>
     <string name="xray_add">Add configs</string>
     <string name="xray_paste">Paste from clipboard</string>
     <string name="xray_paste_hint">vless, vmess, trojan, ss links or JSON</string>
@@ -270,11 +269,9 @@
     <string name="xray_file">Open a file</string>
     <string name="xray_file_hint">Text, JSON or an unlocked NapsternetV file (.npvt)</string>
     <string name="xray_subs">Subscriptions</string>
-    <string name="xray_free_sub">Free list (PulseConfigs)</string>
     <string name="xray_sub_url">Subscription address</string>
     <string name="xray_update">Update</string>
     <string name="add">Add</string>
-    <string name="xray_free_restore">Add the free list again</string>
     <string name="xray_configs">Configs (%1$d)</string>
     <string name="xray_ping_all">Ping all</string>
     <string name="xray_ping_stop">Stop (%1$d of %2$d)</string>
@@ -412,4 +409,22 @@
     <string name="crash_hint">This report stays on your phone; nothing is sent by itself</string>
     <string name="exit_last">last</string>
     <string name="exit_via">via %1$s</string>
+    <!-- 3.9.0 -->
+    <string name="cancel">Cancel</string>
+    <string name="update_notif_new">New version %1$s is ready</string>
+    <string name="update_notif_new_text">Tap to see and install the update.</string>
+    <string name="xray_update_subs">Update subscriptions</string>
+    <string name="xray_subs_last">Last updated %1$s</string>
+    <string name="xray_subs_never">Not updated yet. Pull the list down to update.</string>
+    <string name="public_subs">Public subscriptions</string>
+    <string name="public_subs_notice">Free lists that others publish on GitHub. Off until you turn one on.</string>
+    <string name="public_subs_warn_title">Unknown public servers</string>
+    <string name="public_subs_warn_body">These subscriptions are collected and published by unknown third parties, and their servers are unknown to us. There is no promise of privacy, security or reliability, and whoever runs a server can see unencrypted traffic. Do not use them to sign in to sensitive accounts (banking, email, messengers).</string>
+    <string name="public_subs_warn_ok">I understand, turn on</string>
+    <string name="chain_section">Combine modes</string>
+    <string name="chain_title">Combine modes</string>
+    <string name="chain_hint">Carry one mode through another, for example Xray through MASQUE.</string>
+    <string name="chain_inner">Inner mode (final hop)</string>
+    <string name="chain_outer">Outer mode (the way to the server)</string>
+    <string name="chain_note">The inner mode reaches its servers through the outer mode. The connection gets slower. For Xray only TCP transports (TCP, WS, gRPC, XHTTP) work this way. Firefox mode is not part of combinations.</string>
 </resources>

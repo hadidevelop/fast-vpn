@@ -21,11 +21,27 @@ object Config {
 
     const val SHARE_PORT = 10808
 
-    // Free public Xray configs, collected and tested from Iran by volunteers
-    // (PulseConfigs). The user can remove them.
+    // The free lists that were on by default before 3.9; now public
+    // subscriptions the user turns on (AppSettings.migrateSubs).
     val FREE_SUBS = listOf(
         "https://raw.githubusercontent.com/drmikecrypto/PulseConfigs/main/top5_iran.txt",
         "https://raw.githubusercontent.com/drmikecrypto/PulseConfigs/main/verified/configs_base64.txt",
+    )
+
+    // Public subscriptions: lists of free configs collected by third parties
+    // and published on GitHub, updated every day (checked for 3.9.0 on
+    // 2026-12-09: each answered with working links and had a commit that
+    // day). Off until the user turns one on, after a warning: the servers
+    // are unknown, with no privacy promise. Fetched over HTTPS like the
+    // user's own subscriptions.
+    data class PublicSub(val id: String, val name: String, val url: String)
+
+    val PUBLIC_SUBS = listOf(
+        PublicSub("pulse_top", "PulseConfigs · Iran top", FREE_SUBS[0]),
+        PublicSub("pulse_verified", "PulseConfigs · verified", FREE_SUBS[1]),
+        PublicSub("barry_far", "barry-far/V2ray-Config", "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Sub1.txt"),
+        PublicSub("mahdibland", "mahdibland/V2RayAggregator", "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity"),
+        PublicSub("matinghanbari", "MatinGhanbari/v2ray-configs", "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/subs/sub1.txt"),
     )
 
     // Psiphon exit countries offered; "" is the best one.

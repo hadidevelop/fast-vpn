@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fastvpn.app.AppSettings
 import com.fastvpn.app.Config
 import com.fastvpn.app.R
 import com.fastvpn.app.SshTransport
@@ -108,7 +110,7 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
     val image = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { vm.importXrayQr(it) } }
     // Once the saved configs are read (apart from the main thread).
     LaunchedEffect(s.xrayLoaded) {
-        if (s.xrayLoaded && s.xrayConfigs.none { it.fromSub } && s.xraySubs.isNotEmpty()) vm.refreshXraySubs()
+        if (s.xrayLoaded && s.xrayConfigs.none { it.fromSub } && s.allSubs.isNotEmpty()) vm.refreshXraySubs()
     }
     // The first time the list is opened (nothing measured yet), every config
     // is pinged by itself, once the subscriptions are in.
@@ -123,17 +125,17 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
     // Leaving the screen stops the ping and its Xrays.
     DisposableEffect(Unit) { onDispose { vm.cancelXrayPing() } }
 
-    // While a ping runs the order is held as it was when it began, so rows do
-    // not jump as figures come in; the list sorts by speed once it is done.
-    val frozen = remember(pinging) {
-        if (pinging) s.xrayConfigs.sortedWith(xraySpeed(results)).mapIndexed { i, c -> c.link to i }.toMap() else null
-    }
-    val shown = remember(s.xrayConfigs, results, frozen) {
-        if (frozen != null) s.xrayConfigs.sortedBy { frozen[it.link] ?: Int.MAX_VALUE } else s.xrayConfigs.sortedWith(xraySpeed(results))
-    }
+    // The list sorts itself as each figure comes in: working ones on top,
+    // fastest first, then the ones not measured yet, failed ones last. The
+    // sort is stable and the rows are keyed, so they glide into place.
+    val shown = remember(s.xrayConfigs, results) { s.xrayConfigs.sortedWith(xraySpeed(results)) }
     val measured = s.xrayConfigs.size - testing.size
     val appear = rememberAppearState()
     val subLabel = stringResource(R.string.xray_from_sub)
+    // A public subscription waiting for the user to read the warning.
+    var warnFor by rememberSaveable { mutableStateOf<String?>(null) }
+    // Public lists still on from before 3.9, whose warning was never shown.
+    val migratedWarn = s.publicSubs.isNotEmpty() && !s.publicSubsWarned
 
     LazyPage(
         stringResource(R.string.mode_xray), onBack,
@@ -144,13 +146,11 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
                 IconButton(onClick = { vm.pingXray() }) { Sym(Ic.refresh, description = stringResource(R.string.xray_ping_all)) }
             }
         },
+        refreshing = busy,
+        onRefresh = if (s.allSubs.isNotEmpty()) ({ vm.refreshXraySubs() }) else null,
     ) {
         item(key = "head") {
             Column {
-                if (s.xraySubs.any { it in Config.FREE_SUBS }) {
-                    Hint(Ic.info, stringResource(R.string.xray_free_notice))
-                    Spacer(Modifier.height(8.dp))
-                }
                 SectionTitle(stringResource(R.string.xray_add))
                 Card {
                     Row2(Ic.copy, stringResource(R.string.xray_paste), stringResource(R.string.xray_paste_hint), onClick = {
@@ -165,7 +165,7 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
                 SectionTitle(stringResource(R.string.xray_subs))
                 Card {
                     s.xraySubs.forEach { u ->
-                        Row2(Ic.sync, if (u in Config.FREE_SUBS) stringResource(R.string.xray_free_sub) else u.removePrefix("https://"), if (u in Config.FREE_SUBS) u.removePrefix("https://") else null) {
+                        Row2(Ic.sync, u.removePrefix("https://"), null) {
                             IconButton(onClick = { vm.removeXraySub(u) }) { Sym(Ic.delete, description = stringResource(R.string.remove)) }
                         }
                     }
@@ -173,11 +173,30 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
                         var url by rememberSaveable { mutableStateOf("") }
                         LtrField(url, { url = it.trim() }, stringResource(R.string.xray_sub_url), "https://…")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { vm.refreshXraySubs() }, enabled = !busy && s.xraySubs.isNotEmpty()) { Text(stringResource(R.string.xray_update)) }
+                            OutlinedButton(onClick = { vm.refreshXraySubs() }, enabled = !busy && s.allSubs.isNotEmpty()) { Text(stringResource(R.string.xray_update_subs)) }
                             Button(onClick = { vm.addXraySub(url); url = "" }, enabled = url.isNotBlank(), modifier = Modifier.weight(1f)) { Text(stringResource(R.string.add)) }
                         }
-                        if (Config.FREE_SUBS.any { it !in s.xraySubs }) {
-                            TextButton(onClick = { Config.FREE_SUBS.forEach { if (it !in s.xraySubs) vm.addXraySub(it) } }) { Text(stringResource(R.string.xray_free_restore)) }
+                        Muted(
+                            if (s.subsUpdatedAt > 0) {
+                                stringResource(
+                                    R.string.xray_subs_last,
+                                    android.text.format.DateUtils.getRelativeTimeSpanString(
+                                        s.subsUpdatedAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
+                                    ).toString(),
+                                )
+                            } else {
+                                stringResource(R.string.xray_subs_never)
+                            },
+                        )
+                    }
+                }
+
+                SectionTitle(stringResource(R.string.public_subs))
+                Card {
+                    Hint(Ic.warning, stringResource(R.string.public_subs_notice))
+                    Config.PUBLIC_SUBS.forEach { p ->
+                        SwitchRow(null, p.name, p.url.removePrefix("https://raw.githubusercontent.com/"), p.id in s.publicSubs) { on ->
+                            if (on && !s.publicSubsWarned) warnFor = p.id else vm.setPublicSub(p.id, on)
                         }
                     }
                 }
@@ -225,11 +244,38 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
         }
         item(key = "foot") { Spacer(Modifier.height(24.dp)) }
     }
+
+    // The one-time warning before a public subscription is used.
+    if (warnFor != null || migratedWarn) {
+        AlertDialog(
+            onDismissRequest = { warnFor = null },
+            icon = { Sym(Ic.warning, tint = Brand.Amber) },
+            title = { Text(stringResource(R.string.public_subs_warn_title)) },
+            text = { Text(stringResource(R.string.public_subs_warn_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    AppSettings.setPublicSubsWarned()
+                    warnFor?.let { vm.setPublicSub(it, true) }
+                    warnFor = null
+                }) { Text(stringResource(R.string.public_subs_warn_ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    // Never read: the lists from before stay off until asked.
+                    if (migratedWarn) {
+                        AppSettings.setPublicSubs(emptySet())
+                        AppSettings.setPublicSubsWarned()
+                    }
+                    warnFor = null
+                }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
 }
 
-// Measured and working first, fastest on top; failed next; not measured last.
-private fun xraySpeed(results: Map<String, XrayResult>) = compareBy<XrayConfig>(
-    { c -> results[c.link]?.ping?.let { if (it > 0) 0 else 1 } ?: 2 },
+// Measured and working first, fastest on top; not measured next; failed last.
+internal fun xraySpeed(results: Map<String, XrayResult>) = compareBy<XrayConfig>(
+    { c -> results[c.link]?.ping?.let { if (it > 0) 0 else 2 } ?: 1 },
     { c -> results[c.link]?.ping?.takeIf { it > 0 } ?: 0L },
 )
 
