@@ -120,6 +120,7 @@ type vpnSession struct {
 	path   streamPath   // stream modes
 	redo   func() error // reconnects the stream path
 	step   atomic.Value // string: what Auto tries now
+	won    atomic.Value // string: the Auto step that connected
 
 	// names caches what shared devices looked up through the tunnel
 	// (sharedial.go).
@@ -336,7 +337,38 @@ func (s *vpnSession) autoSteps(req tunRequest) []autoStep {
 	if req.SSH != nil && req.SSH.Configured() {
 		steps = append(steps, autoStep{"ssh", ModeSSH, func() error { return s.openStream(ModeSSH, req, autoSSHTime, false) }})
 	}
-	return steps
+	return learnedOrder(steps, req.AutoFirst)
+}
+
+// learnedOrder puts the steps named in first (those that worked before
+// on this network, best first) ahead of the rest, which keep their order.
+// Unknown or repeated names are ignored; at most four are moved.
+func learnedOrder(steps []autoStep, first []string) []autoStep {
+	if len(first) == 0 {
+		return steps
+	}
+	out := make([]autoStep, 0, len(steps))
+	used := make([]bool, len(steps))
+	moved := 0
+	for _, name := range first {
+		if moved == 4 {
+			break
+		}
+		for i, st := range steps {
+			if !used[i] && st.name == name {
+				used[i] = true
+				out = append(out, st)
+				moved++
+				break
+			}
+		}
+	}
+	for i, st := range steps {
+		if !used[i] {
+			out = append(out, st)
+		}
+	}
+	return out
 }
 
 func (s *vpnSession) connectAuto(req tunRequest) error {
@@ -355,6 +387,7 @@ func (s *vpnSession) connectAuto(req tunRequest) error {
 		}
 		if err == nil {
 			s.mode = st.mode
+			s.won.Store(st.name)
 			logx.Info("VPN auto: %s connected after %s", st.name, time.Since(start).Round(time.Second))
 			return nil
 		}
@@ -586,6 +619,9 @@ type VPNStatus struct {
 	Via string `json:"via,omitempty"`
 	// Step is what Auto tries while connecting.
 	Step string `json:"step,omitempty"`
+	// AutoStep is the Auto step that connected (the app learns it per
+	// network).
+	AutoStep string `json:"auto_step,omitempty"`
 }
 
 // Status is the running VPN's state, or off.
@@ -608,8 +644,9 @@ func Status() VPNStatus {
 	if p := s.currentPath(); p != nil {
 		via = p.Via()
 	}
+	won, _ := s.won.Load().(string)
 	return VPNStatus{
-		Via:  via,
+		Via: via, AutoStep: won,
 		Mode: s.mode, Auto: s.auto, State: st, Error: msg, PingMS: s.ping.Load(),
 		Down: s.down.Load(), Up: s.up.Load(),
 		TotalDown: s.traffic.Down.Load(), TotalUp: s.traffic.Up.Load(),

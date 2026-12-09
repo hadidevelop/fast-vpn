@@ -39,6 +39,10 @@ type tunRequest struct {
 	SSH     *sshtun.Options  `json:"ssh,omitempty"`
 	// Chain carries the stream mode through an outer hop (chain.go).
 	Chain *chainReq `json:"chain,omitempty"`
+	// AutoFirst are Auto's step names (autoSteps) that worked before on
+	// this network, best first: Auto tries them before the others. The app
+	// learns them per network and keeps them on the phone only.
+	AutoFirst []string `json:"auto_first,omitempty"`
 }
 
 type tunReply struct {
