@@ -78,4 +78,13 @@ class UpdateLogicTest {
         assertEquals(R.string.update_err_install, UpdateLogic.statusMessage(PackageInstaller.STATUS_FAILURE))
         assertTrue(UpdateLogic.dropsDownload(PackageInstaller.STATUS_FAILURE_INVALID))
     }
+
+    @Test
+    fun announceOncePerVersion() {
+        org.junit.Assert.assertTrue(UpdateLogic.shouldAnnounce("", "3.9.1"))
+        org.junit.Assert.assertFalse(UpdateLogic.shouldAnnounce("3.9.1", "3.9.1"))
+        org.junit.Assert.assertFalse(UpdateLogic.shouldAnnounce("3.9.2", "3.9.1"))
+        org.junit.Assert.assertTrue(UpdateLogic.shouldAnnounce("3.9.1", "3.10.0"))
+        org.junit.Assert.assertFalse(UpdateLogic.shouldAnnounce("", ""))
+    }
 }

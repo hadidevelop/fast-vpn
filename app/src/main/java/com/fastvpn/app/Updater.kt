@@ -114,11 +114,16 @@ object Updater {
     private const val PREFS = "updater"
     const val ACTION_INSTALL_STATUS = "com.fastvpn.app.UPDATE_INSTALL_STATUS"
     const val ACTION_INSTALL_UPDATE = "com.fastvpn.app.INSTALL_UPDATE"
+    // "New version X is ready" (the periodic check found it): opens the
+    // update row in Settings.
+    const val ACTION_SHOW_UPDATE = "com.fastvpn.app.SHOW_UPDATE"
     private const val EXTRA_VERSION = "com.fastvpn.app.extra.UPDATE_VERSION"
     private const val CHANNEL_ID = "fastvpn_updates"
     private const val NOTIF_ID = 7301
     private const val JOB_ID = 7302
     private const val KEY_RECONNECT = "reconnect_after_update"
+    private const val KEY_AVAILABLE = "available_version"
+    private const val KEY_ANNOUNCED = "announced_version"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
@@ -127,6 +132,20 @@ object Updater {
 
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state
+
+    // The newer version the last check found ("" none): a dot on Home's
+    // Settings button and a line on the update row.
+    private val _availableVersion = MutableStateFlow("")
+    val availableVersion: StateFlow<String> = _availableVersion
+
+    // Each tap on the "new version" notification: Settings opens.
+    private val _showRequests = MutableStateFlow(0)
+    val showRequests: StateFlow<Int> = _showRequests
+
+    fun onShowTapped(context: Context) {
+        init(context)
+        _showRequests.value += 1
+    }
 
     private val _autoUpdate = MutableStateFlow(true)
     val autoUpdate: StateFlow<Boolean> = _autoUpdate
@@ -145,6 +164,8 @@ object Updater {
         appContext = context.applicationContext
         prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _autoUpdate.value = prefs.getBoolean("auto", true)
+        _availableVersion.value = prefs.getString(KEY_AVAILABLE, "").orEmpty()
+            .takeIf { it.isNotEmpty() && UpdateLogic.compareVersions(it, BuildConfig.VERSION_NAME) > 0 }.orEmpty()
         // The cache folder of older versions.
         runCatching { File(appContext.cacheDir, "updates").deleteRecursively() }
         scope.launch { restoreReady() }
@@ -289,10 +310,15 @@ object Updater {
             prefs.edit().putLong("last_check", System.currentTimeMillis()).apply()
             if (release == null) {
                 _state.value = UpdateState.UpToDate
+                setAvailable("")
                 return
             }
             lastRelease = release
             _state.value = UpdateState.Available(release)
+            setAvailable(release.version)
+            // Once per version, and only from the periodic check: whoever
+            // pressed "Check for updates" is looking at it.
+            if (!manual) notifyAvailableOnce(app, release)
             if (manual || !_autoUpdate.value) return
             // The download itself runs apart from the app (UpdateWorker).
             startDownload(app, release, manual = false)
@@ -1039,16 +1065,18 @@ object Updater {
         }
     }
 
-    private fun notify(context: Context, title: String, text: String, tap: PendingIntent) {
+    // Whether it was posted.
+    private fun notify(context: Context, title: String, text: String, tap: PendingIntent): Boolean {
         // Without the permission (Android 13+, not given) there is no
         // notification; Settings still offers the update.
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
         channel(context)
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (!nm.areNotificationsEnabled()) return false
         val b = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(context, CHANNEL_ID)
         } else {
@@ -1063,7 +1091,7 @@ object Updater {
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
-        runCatching { nm.notify(NOTIF_ID, n) }
+        return runCatching { nm.notify(NOTIF_ID, n) }.isSuccess
     }
 
     // "Update ready: tap to install" (the VPN is on, or a permission is
@@ -1089,6 +1117,26 @@ object Updater {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         notify(context, context.getString(R.string.update_notif_ready, release.version), context.getString(R.string.update_needs_confirm), pi)
+    }
+
+    private fun setAvailable(version: String) {
+        _availableVersion.value = version
+        prefs.edit().putString(KEY_AVAILABLE, version).apply()
+    }
+
+    // "New version X is ready" for a version not announced before. Without
+    // POST_NOTIFICATIONS (Android 13+) notify() posts nothing; the version is
+    // then not marked, so it is announced once the permission is given.
+    private fun notifyAvailableOnce(base: Context, release: UpdateRelease) {
+        if (!UpdateLogic.shouldAnnounce(prefs.getString(KEY_ANNOUNCED, "").orEmpty(), release.version)) return
+        val context = Lang.wrap(base.applicationContext)
+        val open = Intent(context, MainActivity::class.java)
+            .setAction(ACTION_SHOW_UPDATE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pi = PendingIntent.getActivity(context, NOTIF_ID + 2, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        if (notify(context, context.getString(R.string.update_notif_new, release.version), context.getString(R.string.update_notif_new_text), pi)) {
+            prefs.edit().putString(KEY_ANNOUNCED, release.version).apply()
+        }
     }
 
     private fun cancelNotification(context: Context) {

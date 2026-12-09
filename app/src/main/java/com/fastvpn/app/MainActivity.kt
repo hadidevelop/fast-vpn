@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Updater.ACTION_INSTALL_UPDATE) Updater.onInstallTapped(this)
+        if (intent.action == Updater.ACTION_SHOW_UPDATE) Updater.onShowTapped(this)
     }
 
     override fun attachBaseContext(base: Context) {
@@ -91,6 +92,7 @@ class MainActivity : ComponentActivity() {
         Updater.onAppStart(this)
         Updater.watch(this)
         if (intent?.action == Updater.ACTION_INSTALL_UPDATE && savedInstanceState == null) Updater.onInstallTapped(this)
+        if (intent?.action == Updater.ACTION_SHOW_UPDATE && savedInstanceState == null) Updater.onShowTapped(this)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
@@ -131,6 +133,9 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
 
     var screen by rememberSaveable { mutableStateOf(if (settings.onboarded) Screen.HOME else Screen.ONBOARDING) }
     var browserEmail by rememberSaveable { mutableStateOf("") }
+    // The "new version" notification was tapped: Settings, with its update row.
+    val showUpdate by Updater.showRequests.collectAsStateWithLifecycle()
+    LaunchedEffect(showUpdate) { if (showUpdate > 0 && settings.onboarded) screen = Screen.SETTINGS }
     var askedNotif by rememberSaveable { mutableStateOf(false) }
     // Where sign-in returns to.
     var signInFrom by rememberSaveable { mutableStateOf(Screen.HOME) }

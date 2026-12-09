@@ -85,4 +85,9 @@ object UpdateLogic {
 
     // Whether the downloaded file is bad and must be fetched again.
     fun dropsDownload(status: Int): Boolean = status == PackageInstaller.STATUS_FAILURE_INVALID
+
+    // Whether "new version" should be posted for version, given the one last
+    // announced: once per version, never again for an older or the same one.
+    fun shouldAnnounce(announced: String, version: String): Boolean =
+        version.isNotBlank() && (announced.isBlank() || compareVersions(version, announced) > 0)
 }
