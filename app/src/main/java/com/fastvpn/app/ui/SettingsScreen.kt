@@ -117,22 +117,6 @@ fun SettingsScreen(
             SwitchRow(Ic.shieldLock, stringResource(R.string.kill_switch), stringResource(R.string.kill_switch_hint), s.killSwitch, onChange = AppSettings::setKillSwitch)
             SwitchRow(Ic.sync, stringResource(R.string.auto_reconnect), stringResource(R.string.auto_reconnect_hint), s.autoReconnect, onChange = AppSettings::setAutoReconnect)
             SwitchRow(Ic.restart, stringResource(R.string.connect_on_boot), null, s.connectOnBoot, onChange = AppSettings::setConnectOnBoot)
-            // Android's own switches: Always-on and Block connections
-            // without VPN live in its VPN settings; what the VPN service last
-            // saw of them is shown (Android 10+).
-            val alwaysOnState = when {
-                alwaysOn == null -> null
-                alwaysOn?.lockdown == true -> stringResource(R.string.always_on_state_lockdown)
-                alwaysOn?.alwaysOn == true -> stringResource(R.string.always_on_state_on)
-                else -> stringResource(R.string.always_on_state_off)
-            }
-            NavRow(
-                if (alwaysOn?.lockdown == true) Ic.shieldLock else Ic.shield,
-                stringResource(R.string.always_on),
-                listOfNotNull(alwaysOnState, stringResource(R.string.always_on_hint)).joinToString("\n"),
-            ) {
-                runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            }
         }
         if (s.mode == ConnectionMode.FIREFOX && strictDns) {
             Spacer(Modifier.height(12.dp))
@@ -140,6 +124,11 @@ fun SettingsScreen(
                 runCatching { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
+
+        // Android's own switches: Always-on and Block connections without
+        // VPN, explained, with their state and a way to Android's settings.
+        SectionTitle(stringResource(R.string.always_on))
+        AlwaysOnCard(alwaysOn)
 
         SectionTitle(stringResource(R.string.privacy_section))
         Card {
