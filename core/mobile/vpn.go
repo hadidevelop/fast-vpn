@@ -100,7 +100,10 @@ type tunnelDialer interface {
 }
 
 type vpnSession struct {
-	mode    string
+	mode string
+	// asked is the mode the app asked for; it never changes, so it can be
+	// read while the session connects (Auto sets mode and auto then).
+	asked   string
 	auto    bool
 	fd      int
 	file    *os.File
@@ -179,7 +182,7 @@ func startVPN(fd int, req tunRequest) error {
 	}
 	StopVPN()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &vpnSession{mode: mode, fd: fd, ctx: ctx, cancel: cancel, started: time.Now()}
+	s := &vpnSession{mode: mode, asked: mode, fd: fd, ctx: ctx, cancel: cancel, started: time.Now()}
 	s.file = os.NewFile(uintptr(fd), "tun")
 	s.setState(StateConnecting, "")
 	if req.Masque != nil {
@@ -587,7 +590,9 @@ func Status() VPNStatus {
 		vpnMu.Unlock()
 		if p != nil {
 			step, _ := p.step.Load().(string)
-			return VPNStatus{Mode: p.mode, Auto: p.mode == ModeAuto || p.auto, State: StateConnecting, Step: step, Since: p.started.Unix()}
+			// Only what does not change while it connects: Auto writes
+			// mode and auto from its own goroutine.
+			return VPNStatus{Mode: p.asked, Auto: p.asked == ModeAuto, State: StateConnecting, Step: step, Since: p.started.Unix()}
 		}
 		return VPNStatus{State: StateOff}
 	}

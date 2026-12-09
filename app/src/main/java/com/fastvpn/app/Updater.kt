@@ -969,7 +969,8 @@ object Updater {
     // "Update ready: tap to install" (the VPN is on, or a permission is
     // needed): opens the app, which installs.
     private fun notifyReady(release: UpdateRelease) {
-        val context = appContext
+        // In the app's language, not only the phone's.
+        val context = Lang.wrap(appContext)
         val open = Intent(context, MainActivity::class.java)
             .setAction(ACTION_INSTALL_UPDATE)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -981,7 +982,8 @@ object Updater {
     }
 
     // Android's own confirmation, opened from the notification.
-    private fun notifyConfirm(context: Context, release: UpdateRelease, confirm: Intent) {
+    private fun notifyConfirm(base: Context, release: UpdateRelease, confirm: Intent) {
+        val context = Lang.wrap(base.applicationContext)
         val pi = PendingIntent.getActivity(
             context, NOTIF_ID + 1, Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
