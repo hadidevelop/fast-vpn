@@ -87,7 +87,7 @@ func tunnelDial(ctx context.Context, t tunnelDialer, target string) (net.Conn, e
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return t.DialTCP(ctx, netip.AddrPortFrom(ip.Unmap(), uint16(port)))
 	}
-	addrs, err := tunnelResolver(t).LookupNetIP(ctx, "ip", host)
+	addrs, err := chainResolver(t).LookupNetIP(ctx, "ip", host)
 	if err != nil {
 		return nil, err
 	}
@@ -246,24 +246,18 @@ func (s *vpnSession) openChain(ctx context.Context, inner, outer string, req tun
 	return p, nil
 }
 
-// tunnelDNS are the resolvers asked through a tunnel, in turn.
-var tunnelDNS = []netip.AddrPort{
-	netip.MustParseAddrPort("1.1.1.1:53"),
-	netip.MustParseAddrPort("1.0.0.1:53"),
-}
+// chainDNSNext picks the next of tunnelDNS for each attempt.
+var chainDNSNext atomic.Uint32
 
-// tunnelDNSNext picks the next of tunnelDNS for each attempt.
-var tunnelDNSNext atomic.Uint32
-
-// tunnelResolver looks names up through t: Go's own resolver, each query
+// chainResolver looks names up through t (tunnelDNS: Cloudflare): Go's own resolver, each query
 // sent over TCP to a resolver reached through the tunnel. The address the
 // resolver would dial (from resolv.conf, which Android does not have) is
 // ignored.
-func tunnelResolver(t tunnelDialer) *net.Resolver {
+func chainResolver(t tunnelDialer) *net.Resolver {
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			i := int(tunnelDNSNext.Add(1)-1) % len(tunnelDNS)
+			i := int(chainDNSNext.Add(1)-1) % len(tunnelDNS)
 			dctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
 			c, err := t.DialTCP(dctx, tunnelDNS[i])
