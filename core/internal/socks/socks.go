@@ -100,6 +100,12 @@ func Handshake(c net.Conn, target, user, pass string) error {
 
 // Dial connects to target through the SOCKS5 proxy at proxy.
 func Dial(ctx context.Context, proxy, target string) (net.Conn, error) {
+	return DialAuth(ctx, proxy, target, "", "")
+}
+
+// DialAuth connects to target through the SOCKS5 proxy at proxy, with a
+// login when user is set.
+func DialAuth(ctx context.Context, proxy, target, user, pass string) (net.Conn, error) {
 	d := net.Dialer{Timeout: 10 * time.Second}
 	c, err := d.DialContext(ctx, "tcp", proxy)
 	if err != nil {
@@ -110,7 +116,7 @@ func Dial(ctx context.Context, proxy, target string) (net.Conn, error) {
 	} else {
 		_ = c.SetDeadline(time.Now().Add(30 * time.Second))
 	}
-	if err := Handshake(c, target, "", ""); err != nil {
+	if err := Handshake(c, target, user, pass); err != nil {
 		_ = c.Close()
 		return nil, err
 	}

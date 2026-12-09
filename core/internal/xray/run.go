@@ -49,6 +49,33 @@ type Instance struct {
 	exited chan struct{}
 	Ports  []int
 	once   sync.Once
+	// user and pass log in to the inbounds: a loopback port is open to
+	// every app on the phone, so the inbounds ask for a random login.
+	user, pass string
+}
+
+// Upstream is a SOCKS5 proxy (with a login) every config dials its server
+// through: another mode as the outer hop of a chain.
+type Upstream struct {
+	Addr, User, Pass string
+}
+
+// RunOptions change how Xray runs.
+type RunOptions struct {
+	// Upstream, when set, carries the connections to the servers.
+	Upstream *Upstream
+}
+
+// sanitize drops what an imported outbound could use to leave the tunnel
+// or reach another outbound by tag: its own proxy chain and dialer proxy.
+func sanitize(o map[string]any) {
+	delete(o, "proxySettings")
+	if ss, ok := o["streamSettings"].(map[string]any); ok {
+		if so, ok := ss["sockopt"].(map[string]any); ok {
+			delete(so, "dialerProxy")
+			delete(so, "interface")
+		}
+	}
 }
 
 // resolve puts the server's address in place of its name, looked up
@@ -104,7 +131,7 @@ func resolve(ctx context.Context, c Config) map[string]any {
 
 // configJSON is a full Xray config: inbound i on ports[i] goes out by
 // outbound i.
-func configJSON(ctx context.Context, cs []Config, ports []int) ([]byte, error) {
+func configJSON(ctx context.Context, cs []Config, ports []int, user, pass string, opt RunOptions) ([]byte, error) {
 	var inbounds, outbounds, rules []any
 	outs := make([]map[string]any, len(cs))
 	var wg sync.WaitGroup
@@ -120,12 +147,43 @@ func configJSON(ctx context.Context, cs []Config, ports []int) ([]byte, error) {
 		in, out := fmt.Sprintf("in%d", i), fmt.Sprintf("out%d", i)
 		inbounds = append(inbounds, map[string]any{
 			"tag": in, "listen": "127.0.0.1", "port": ports[i], "protocol": "socks",
-			"settings": map[string]any{"auth": "noauth", "udp": false},
+			"settings": map[string]any{
+				"auth": "password", "udp": false,
+				"accounts": []any{map[string]any{"user": user, "pass": pass}},
+			},
 		})
 		o := outs[i]
+		sanitize(o)
 		o["tag"] = out
+		if opt.Upstream != nil {
+			ss, _ := o["streamSettings"].(map[string]any)
+			if ss == nil {
+				ss = map[string]any{}
+				o["streamSettings"] = ss
+			}
+			so, _ := ss["sockopt"].(map[string]any)
+			if so == nil {
+				so = map[string]any{}
+				ss["sockopt"] = so
+			}
+			so["dialerProxy"] = "chain-up"
+		}
 		outbounds = append(outbounds, o)
 		rules = append(rules, map[string]any{"type": "field", "inboundTag": []string{in}, "outboundTag": out})
+	}
+	if u := opt.Upstream; u != nil {
+		host, portText, err := net.SplitHostPort(u.Addr)
+		if err != nil {
+			return nil, err
+		}
+		port, _ := strconv.Atoi(portText)
+		outbounds = append(outbounds, map[string]any{
+			"tag": "chain-up", "protocol": "socks",
+			"settings": map[string]any{"servers": []any{map[string]any{
+				"address": host, "port": port,
+				"users": []any{map[string]any{"user": u.User, "pass": u.Pass}},
+			}}},
+		})
 	}
 	outbounds = append(outbounds, map[string]any{"tag": "block", "protocol": "blackhole"})
 	return json.Marshal(map[string]any{
@@ -139,6 +197,11 @@ func configJSON(ctx context.Context, cs []Config, ports []int) ([]byte, error) {
 
 // Start runs Xray for cs with its files in dir.
 func Start(ctx context.Context, dir string, cs []Config) (*Instance, error) {
+	return StartWith(ctx, dir, cs, RunOptions{})
+}
+
+// StartWith runs Xray for cs with its files in dir, as opt says.
+func StartWith(ctx context.Context, dir string, cs []Config, opt RunOptions) (*Instance, error) {
 	bin := path()
 	if bin == "" {
 		return nil, errors.New("Xray is not in this build")
@@ -150,7 +213,8 @@ func Start(ctx context.Context, dir string, cs []Config) (*Instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := configJSON(ctx, cs, ports)
+	user, pass := socks.RandomLogin()
+	cfg, err := configJSON(ctx, cs, ports, user, pass, opt)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +233,7 @@ func Start(ctx context.Context, dir string, cs []Config) (*Instance, error) {
 		_ = os.Remove(file)
 		return nil, fmt.Errorf("starting Xray: %w", err)
 	}
-	in := &Instance{cmd: cmd, exited: make(chan struct{}), Ports: ports}
+	in := &Instance{cmd: cmd, exited: make(chan struct{}), Ports: ports, user: user, pass: pass}
 	var tail []string
 	var mu sync.Mutex
 	go func() {
@@ -234,7 +298,10 @@ func (in *Instance) Dial(ctx context.Context, i int, target string) (net.Conn, e
 	if !in.Running() {
 		return nil, errors.New("Xray stopped")
 	}
-	return socks.Dial(ctx, net.JoinHostPort("127.0.0.1", strconv.Itoa(in.Ports[i])), target)
+	if i < 0 || i >= len(in.Ports) {
+		return nil, errors.New("Xray: no such config")
+	}
+	return socks.DialAuth(ctx, net.JoinHostPort("127.0.0.1", strconv.Itoa(in.Ports[i])), target, in.user, in.pass)
 }
 
 // Result is one config's test.
@@ -280,7 +347,12 @@ func Probe(ctx context.Context, dial func(ctx context.Context, target string) (n
 
 // Test runs cs in one Xray and tests each in parallel, fastest first.
 func Test(ctx context.Context, dir string, cs []Config, each time.Duration) ([]Result, error) {
-	in, err := Start(ctx, dir, cs)
+	return TestWith(ctx, dir, cs, each, RunOptions{})
+}
+
+// TestWith is Test with Xray run as opt says.
+func TestWith(ctx context.Context, dir string, cs []Config, each time.Duration, opt RunOptions) ([]Result, error) {
+	in, err := StartWith(ctx, dir, cs, opt)
 	if err != nil {
 		return nil, err
 	}
@@ -327,8 +399,25 @@ func shortErr(err error) string {
 	return s
 }
 
-// Fetch downloads a subscription over client.
+// errNotHTTPS refuses a subscription, or a redirect, that is not HTTPS.
+var errNotHTTPS = errors.New("the subscription must be an https address")
+
+// Fetch downloads a subscription over client: HTTPS only, redirects too.
 func Fetch(ctx context.Context, client *http.Client, url string) ([]Config, int, error) {
+	if !strings.HasPrefix(strings.ToLower(url), "https://") {
+		return nil, 0, errNotHTTPS
+	}
+	c := *client
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" {
+			return errNotHTTPS
+		}
+		if len(via) >= 5 {
+			return errors.New("too many redirects")
+		}
+		return nil
+	}
+	client = &c
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, 0, err

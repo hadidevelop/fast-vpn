@@ -77,8 +77,9 @@ func handleXrayFetch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		URL string `json:"url"`
 	}
-	if err := readJSON(r, &req); err != nil || !(strings.HasPrefix(req.URL, "https://") || strings.HasPrefix(req.URL, "http://")) {
-		service.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "the subscription must be an http(s) address"})
+	// HTTPS only: a subscription read in clear can be changed on the way.
+	if err := readJSON(r, &req); err != nil || !strings.HasPrefix(strings.ToLower(req.URL), "https://") || len(req.URL) > 2048 {
+		service.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "the subscription must be an https address"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)

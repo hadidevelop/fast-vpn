@@ -36,3 +36,22 @@ func TestParseLinks(t *testing.T) {
 		t.Fatalf("name %q", cs[0].Name)
 	}
 }
+
+func TestRefuseLocalServers(t *testing.T) {
+	for _, l := range []string{
+		"trojan://pass@127.0.0.1:443#x",
+		"trojan://pass@localhost:443#x",
+		"trojan://pass@[::1]:443#x",
+		"trojan://pass@0.0.0.0:443#x",
+		"trojan://pass@169.254.1.1:443#x",
+		`{"protocol":"trojan","settings":{"servers":[{"address":"127.0.0.2","port":1080,"password":"x"}]}}`,
+		`{"protocol":"trojan","settings":{"servers":[{"address":"1.2.3.4","port":70000,"password":"x"}]}}`,
+	} {
+		if _, err := Parse(l); err == nil {
+			t.Fatalf("%s accepted", l)
+		}
+	}
+	if _, err := Parse("trojan://pass@1.2.3.4:443#ok"); err != nil {
+		t.Fatal(err)
+	}
+}

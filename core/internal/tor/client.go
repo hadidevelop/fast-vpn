@@ -33,6 +33,8 @@ type Config struct {
 	// Upstream is a SOCKS5 proxy tor reaches the network through (Tor
 	// inside MASQUE): host:port on loopback.
 	Upstream string
+	// UpstreamUser and UpstreamPass log in to Upstream.
+	UpstreamUser, UpstreamPass string
 	// Extra serves transports of the core's own (dnstt).
 	Extra map[string]ExtraDial
 	// Stall gives up when bootstrap makes no progress for this long.
@@ -222,6 +224,10 @@ func buildTorrc(data, portFile, cookie string, owner int, cfg Config, pts map[st
 		}
 	} else if cfg.Upstream != "" {
 		line("Socks5Proxy %s", cfg.Upstream)
+		if cfg.UpstreamUser != "" {
+			line("Socks5ProxyUsername %s", cfg.UpstreamUser)
+			line("Socks5ProxyPassword %s", cfg.UpstreamPass)
+		}
 	}
 	return b.String()
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -99,7 +100,7 @@ func parseJSON(text string) ([]Config, error) {
 			continue
 		}
 		c, err := FromOutbound(m)
-		if err == nil {
+		if err == nil && !localServer(c.Address) {
 			b, _ := json.Marshal(m)
 			c.Raw = string(b)
 			out = append(out, c)
@@ -139,7 +140,7 @@ func FromOutbound(m map[string]any) (Config, error) {
 			}
 		}
 	}
-	if c.Address == "" || c.Port <= 0 {
+	if c.Address == "" || c.Port <= 0 || c.Port > 65535 {
 		return Config{}, errors.New("outbound has no server")
 	}
 	if c.Name == "" {
@@ -148,8 +149,34 @@ func FromOutbound(m map[string]any) (Config, error) {
 	return c, nil
 }
 
+// ErrLocalServer refuses a config whose server is on the phone itself or
+// its link: a config from a subscription must not make Xray reach the
+// phone's own ports.
+var ErrLocalServer = errors.New("the server is a local address")
+
+func localServer(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+}
+
 // Parse reads one share link or one outbound in JSON.
 func Parse(link string) (Config, error) {
+	c, err := parse(link)
+	if err == nil && localServer(c.Address) {
+		return Config{}, ErrLocalServer
+	}
+	return c, err
+}
+
+func parse(link string) (Config, error) {
 	link = strings.TrimSpace(link)
 	if strings.HasPrefix(link, "{") {
 		cs, err := parseJSON(link)
