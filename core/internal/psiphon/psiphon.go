@@ -1,6 +1,7 @@
-// Package psiphon runs psiphon-tunnel-core's console client (built from
-// source and shipped beside the core as libpsiphon.so) and dials through
-// its local SOCKS5 proxy.
+// Package psiphon runs psiphon-tunnel-core as a library inside the core
+// (no separate program) and dials through its controller directly. There
+// is no local SOCKS or HTTP proxy port: nothing else on the phone can use
+// the tunnel, and there is no loopback port to find.
 package psiphon
 
 import (
@@ -11,20 +12,16 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/armanlife/arman-vpn-client/core/internal/logx"
-	"github.com/armanlife/arman-vpn-client/core/internal/proc"
-	"github.com/armanlife/arman-vpn-client/core/internal/socks"
-)
+	ppsiphon "github.com/Psiphon-Labs/psiphon-tunnel-core/psiphon"
 
-// Binary is the console client as the app ships it.
-const Binary = "libpsiphon.so"
+	"github.com/armanlife/arman-vpn-client/core/internal/logx"
+)
 
 // The public network settings psiphon-tunnel-core's own console client
 // samples use.
@@ -44,39 +41,40 @@ const (
 		"KxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM="
 )
 
-func path() string {
-	if p := proc.Beside(Binary); p != "" {
-		return p
-	}
-	if p, err := exec.LookPath("psiphon-tunnel-core"); err == nil {
-		return p
-	}
-	return ""
-}
+// Available reports whether Psiphon is in this build: it is part of the
+// core itself.
+func Available() bool { return true }
 
-// Available reports whether Psiphon is in this build.
-func Available() bool { return path() != "" }
+// psiphon-tunnel-core keeps global state (its notice writer and data
+// store), so only one Client runs at a time.
+var running sync.Mutex
 
 // Client is one running Psiphon.
 type Client struct {
 	Dir string
 
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	exited chan struct{}
-	socks  string
-	region atomic.Value // string
+	mu         sync.Mutex
+	controller *ppsiphon.Controller
+	cancel     context.CancelFunc
+	done       chan struct{}
+	tunnels    atomic.Int32
+	region     atomic.Value // string
+	lastErr    atomic.Value // string
+	upCh       chan struct{}
+	held       bool
 }
 
 // Options are the user's Psiphon settings.
 type Options struct {
 	// Region is an exit country code, or "" for the best.
 	Region string `json:"region"`
-	// Upstream is a SOCKS5 proxy Psiphon reaches its network through.
+	// Upstream is a SOCKS5 proxy Psiphon reaches its network through, as
+	// user:pass@host:port or host:port.
 	Upstream string `json:"-"`
 }
 
-func (c *Client) config(port int, o Options) ([]byte, error) {
+// configJSON is the tunnel-core config: no local proxies at all.
+func (c *Client) configJSON(o Options) ([]byte, error) {
 	m := map[string]any{
 		"PropagationChannelId":               propagationChannel,
 		"SponsorId":                          sponsor,
@@ -85,7 +83,7 @@ func (c *Client) config(port int, o Options) ([]byte, error) {
 		"RemoteServerListURLs":               []any{map[string]any{"URL": base64.StdEncoding.EncodeToString([]byte(serverListURL)), "OnlyAfterAttempts": 0, "SkipVerify": false}},
 		"RemoteServerListSignaturePublicKey": serverListKey,
 		"DataRootDirectory":                  filepath.Join(c.Dir, "data"),
-		"LocalSocksProxyPort":                port,
+		"DisableLocalSocksProxy":             true,
 		"DisableLocalHTTPProxy":              true,
 		"EmitDiagnosticNotices":              false,
 		"DNSResolverAlternateServers":        []string{"1.1.1.1", "8.8.8.8", "9.9.9.9"},
@@ -98,103 +96,135 @@ func (c *Client) config(port int, o Options) ([]byte, error) {
 }
 
 type notice struct {
-	Type string          `json:"noticeType"`
-	Data json.RawMessage `json:"data"`
+	Type string         `json:"noticeType"`
+	Data map[string]any `json:"data"`
 }
 
-// Start runs Psiphon and waits until a tunnel is up or ctx ends.
+// onNotice reads tunnel-core's notices: tunnel count, region, errors.
+func (c *Client) onNotice(line []byte) {
+	var n notice
+	if json.Unmarshal(line, &n) != nil {
+		return
+	}
+	switch n.Type {
+	case "Tunnels":
+		if f, ok := n.Data["count"].(float64); ok {
+			c.tunnels.Store(int32(f))
+			if f > 0 {
+				select {
+				case c.upCh <- struct{}{}:
+				default:
+				}
+			}
+		}
+	case "ConnectedServerRegion":
+		if r, ok := n.Data["serverRegion"].(string); ok {
+			c.region.Store(r)
+		}
+	case "ActiveTunnel":
+		if r, ok := n.Data["region"].(string); ok && r != "" {
+			c.region.Store(r)
+		}
+	case "Error":
+		if m, ok := n.Data["message"].(string); ok && m != "" {
+			c.lastErr.Store(m)
+		}
+	}
+}
+
+// Start runs Psiphon and waits until a tunnel is up or ctx ends. The
+// tunnel outlives ctx; Stop ends it.
 func (c *Client) Start(ctx context.Context, o Options) error {
 	c.Stop()
-	bin := path()
-	if bin == "" {
-		return errors.New("Psiphon is not in this build")
+	// Wait for any other Client to let go of tunnel-core's globals.
+	got := make(chan struct{})
+	go func() { running.Lock(); close(got) }()
+	select {
+	case <-got:
+	case <-ctx.Done():
+		go func() { <-got; running.Unlock() }()
+		return errors.New("Psiphon is busy")
 	}
-	if err := os.MkdirAll(filepath.Join(c.Dir, "data"), 0o700); err != nil {
-		return err
-	}
-	ports, err := proc.FreePorts(1)
-	if err != nil {
-		return err
-	}
-	cfg, err := c.config(ports[0], o)
-	if err != nil {
-		return err
-	}
-	file := filepath.Join(c.Dir, "config.json")
-	if err := os.WriteFile(file, cfg, 0o600); err != nil {
-		return err
-	}
-	cmd := proc.Command(bin, "-config", file, "-dataRootDirectory", filepath.Join(c.Dir, "data"))
-	errPipe, _ := cmd.StderrPipe()
-	cmd.Stdout = nil
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("starting Psiphon: %w", err)
-	}
-	exited := make(chan struct{})
-	up := make(chan struct{}, 1)
-	var lastErr atomic.Value
-	go func() {
-		proc.Lines(errPipe, func(l string) {
-			var n notice
-			if json.Unmarshal([]byte(l), &n) != nil {
-				return
-			}
-			switch n.Type {
-			case "Tunnels":
-				var d struct {
-					Count int `json:"count"`
-				}
-				if json.Unmarshal(n.Data, &d) == nil && d.Count > 0 {
-					select {
-					case up <- struct{}{}:
-					default:
-					}
-				}
-			case "ActiveTunnel":
-				var d struct {
-					Region string `json:"region"`
-				}
-				if json.Unmarshal(n.Data, &d) == nil {
-					c.region.Store(d.Region)
-				}
-			case "Error":
-				var d struct {
-					Message string `json:"message"`
-				}
-				if json.Unmarshal(n.Data, &d) == nil && d.Message != "" {
-					lastErr.Store(d.Message)
-				}
-			}
-		})
-		_ = cmd.Wait()
-		close(exited)
-	}()
 	c.mu.Lock()
-	c.cmd, c.exited = cmd, exited
+	c.held = true
+	c.upCh = make(chan struct{}, 1)
 	c.mu.Unlock()
-	fail := func(msg string) error {
+	c.tunnels.Store(0)
+	c.lastErr.Store("")
+
+	if err := os.MkdirAll(filepath.Join(c.Dir, "data"), 0o700); err != nil {
+		c.release()
+		return err
+	}
+	cfgJSON, err := c.configJSON(o)
+	if err != nil {
+		c.release()
+		return err
+	}
+	if err := ppsiphon.SetNoticeWriter(ppsiphon.NewNoticeReceiver(c.onNotice)); err != nil {
+		c.release()
+		return err
+	}
+	fail := func(msg string, err error) error {
 		c.Stop()
-		if e, _ := lastErr.Load().(string); e != "" {
-			if len(e) > 160 {
-				e = e[:160]
-			}
+		if err != nil {
+			msg += ": " + err.Error()
+		} else if e, _ := c.lastErr.Load().(string); e != "" {
 			msg += ": " + e
+		}
+		if len(msg) > 200 {
+			msg = msg[:200]
 		}
 		return errors.New(msg)
 	}
+	config, err := ppsiphon.LoadConfig(cfgJSON)
+	if err != nil {
+		return fail("Psiphon config", err)
+	}
+	if err := config.Commit(true); err != nil {
+		return fail("Psiphon config", err)
+	}
+	if err := ppsiphon.OpenDataStore(config); err != nil {
+		return fail("Psiphon data", err)
+	}
+	controller, err := ppsiphon.NewController(config)
+	if err != nil {
+		ppsiphon.CloseDataStore()
+		return fail("Psiphon", err)
+	}
+	life, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	c.mu.Lock()
+	c.controller, c.cancel, c.done = controller, cancel, done
+	up := c.upCh
+	c.mu.Unlock()
+	go func() {
+		defer close(done)
+		controller.Run(life)
+		ppsiphon.CloseDataStore()
+	}()
 	select {
 	case <-up:
-	case <-exited:
-		return fail("Psiphon stopped")
+	case <-done:
+		return fail("Psiphon stopped", nil)
 	case <-ctx.Done():
-		return fail("Psiphon found no server in time")
+		return fail("Psiphon found no server in time", nil)
 	}
-	c.mu.Lock()
-	c.socks = net.JoinHostPort("127.0.0.1", strconv.Itoa(ports[0]))
-	c.mu.Unlock()
-	r, _ := c.region.Load().(string)
-	logx.Info("psiphon: connected region=%s", r)
+	logx.Info("psiphon: connected region=%s", c.Region())
 	return nil
+}
+
+// release lets go of tunnel-core's globals.
+func (c *Client) release() {
+	c.mu.Lock()
+	held := c.held
+	c.held = false
+	c.mu.Unlock()
+	if !held {
+		return
+	}
+	ppsiphon.ResetNoticeWriter()
+	running.Unlock()
 }
 
 // Region is the exit country of the tunnel.
@@ -203,10 +233,10 @@ func (c *Client) Region() string {
 	return r
 }
 
-// Running reports a Psiphon that has not exited.
+// Running reports a Psiphon whose controller has not stopped.
 func (c *Client) Running() bool {
 	c.mu.Lock()
-	ch := c.exited
+	ch := c.done
 	c.mu.Unlock()
 	if ch == nil {
 		return false
@@ -219,31 +249,72 @@ func (c *Client) Running() bool {
 	}
 }
 
-// Dial connects to target through Psiphon.
+// ErrNotConnected means there is no running tunnel.
+var ErrNotConnected = errors.New("Psiphon is not connected")
+
+// Dial connects to target (host:port) through Psiphon's tunnel; the name
+// is resolved at the Psiphon server.
 func (c *Client) Dial(ctx context.Context, target string) (net.Conn, error) {
 	c.mu.Lock()
-	addr := c.socks
+	ctl := c.controller
 	c.mu.Unlock()
-	if addr == "" || !c.Running() {
-		return nil, errors.New("Psiphon is not connected")
+	if ctl == nil || !c.Running() {
+		return nil, ErrNotConnected
 	}
-	return socks.Dial(ctx, addr, target)
+	if _, _, err := net.SplitHostPort(target); err != nil {
+		return nil, fmt.Errorf("bad target %q", target)
+	}
+	type result struct {
+		c   net.Conn
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		conn, err := ctl.Dial(target, nil)
+		ch <- result{conn, err}
+	}()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return nil, cleanErr(r.err)
+		}
+		return r.c, nil
+	case <-ctx.Done():
+		go func() {
+			if r := <-ch; r.c != nil {
+				_ = r.c.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
+// cleanErr drops tunnel-core's stack trace prefixes.
+func cleanErr(err error) error {
+	s := err.Error()
+	if i := strings.LastIndex(s, ": "); i > 0 && len(s) > 160 {
+		s = s[i+2:]
+	}
+	return errors.New("Psiphon: " + s)
 }
 
 // Stop ends Psiphon.
 func (c *Client) Stop() {
 	c.mu.Lock()
-	cmd, exited := c.cmd, c.exited
-	c.cmd, c.exited, c.socks = nil, nil, ""
+	cancel, done := c.cancel, c.done
+	c.cancel, c.controller = nil, nil
 	c.mu.Unlock()
-	if cmd == nil || cmd.Process == nil {
-		return
+	if cancel != nil {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			logx.Info("psiphon: slow to stop")
+			<-done
+		}
 	}
-	_ = cmd.Process.Signal(os.Interrupt)
-	select {
-	case <-exited:
-	case <-time.After(3 * time.Second):
-		_ = cmd.Process.Kill()
-		<-exited
-	}
+	c.mu.Lock()
+	c.done = nil
+	c.mu.Unlock()
+	c.release()
 }

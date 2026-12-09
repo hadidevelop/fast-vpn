@@ -24,7 +24,7 @@ tunnel by app, and sharing the VPN with other devices over Wi-Fi or hotspot
 
 ```sh
 ANDROID_NDK_HOME=/path/to/ndk scripts/build-core.sh armeabi-v7a arm64-v8a x86_64
-ANDROID_NDK_HOME=/path/to/ndk scripts/fetch-natives.sh   # libtor.so, libxray.so, libpsiphon.so
+ANDROID_NDK_HOME=/path/to/ndk scripts/fetch-natives.sh   # libtor.so, libxray.so (Psiphon is a library inside the core)
 FASTVPN_KEYSTORE_FILE=release.jks FASTVPN_KEYSTORE_PASSWORD=... gradle assembleRelease
 ```
 

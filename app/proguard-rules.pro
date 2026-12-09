@@ -43,8 +43,8 @@
     native <methods>;
 }
 
-# Xray, Tor and Psiphon are separate programs too (libxray.so, libtor.so,
-# libpsiphon.so started by the core): no Java classes to keep for them.
+# Xray and Tor are separate programs too (libxray.so, libtor.so started by
+# the core; Psiphon is inside the core): no Java classes to keep for them.
 
 # org.json is part of Android; nothing of it is in the APK.
 -dontwarn org.json.**

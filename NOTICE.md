@@ -33,7 +33,7 @@ the encrypted account store.
 | [flynn/noise](https://github.com/flynn/noise) | BSD-3-Clause | dnstt's Noise channel |
 | [golang.org/x/crypto/ssh](https://pkg.go.dev/golang.org/x/crypto/ssh) | BSD-3-Clause | SSH mode (`core/internal/sshtun`) |
 | [Xray-core](https://github.com/XTLS/Xray-core) v26.11.9 | MPL-2.0 | Xray mode: `lib/<abi>/libxray.so`, the official release binary unmodified (Android builds for arm64-v8a and x86_64, the Linux arm32-v7a build for armeabi-v7a); source at the upstream tag `v26.11.9` |
-| [psiphon-tunnel-core](https://github.com/Psiphon-Labs/psiphon-tunnel-core) v2.0.44 | GPL-3.0 | Psiphon mode: `lib/<abi>/libpsiphon.so`, its ConsoleClient built from the upstream tag by `scripts/fetch-natives.sh` |
+| [psiphon-tunnel-core](https://github.com/Psiphon-Labs/psiphon-tunnel-core) v2.0.44 | GPL-3.0 | Psiphon mode: linked into `libfastcore.so` as a Go library (`core/internal/psiphon`, upstream commit `97c7eb11de4e`, tag v2.0.44). Two of its modules are in `core/third_party` because Go does not apply a dependency's `replace`: `psiphon-dtls` (Psiphon's patched pion/dtls v2, MIT, as upstream ships it in `replace/dtls`) and `psiphon-quic-go` (Psiphon-Labs/quic-go, MIT, tests removed, with quic-go/qpack v0.4.0 (MIT) copied in as `internal/qpack04` because the core's own quic-go needs qpack v0.6.0) |
 
 ### Adapted code
 

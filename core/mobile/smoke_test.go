@@ -17,7 +17,7 @@ import (
 )
 
 // The smoke test connects each mode for real and walks Auto's order. It
-// needs the network, and xray, psiphon-tunnel-core and tor on PATH; CI
+// needs the network, and xray and tor on PATH (Psiphon is built in); CI
 // runs it with FASTVPN_SMOKE=1. FASTVPN_SMOKE_DNSTT="domain pubkey
 // udp://resolver" adds a dnstt server.
 

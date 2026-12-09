@@ -2,10 +2,10 @@
 # Puts the helper programs the core starts into app/src/main/jniLibs/<abi>/:
 #   libtor.so      Tor from Guardian Project's tor-android (Maven Central), BSD-3-Clause
 #   libxray.so     Xray-core official release binary, MPL-2.0
-#   libpsiphon.so  psiphon-tunnel-core ConsoleClient built from source, GPL-3.0
-#   scripts/fetch-natives.sh [tor|xray|psiphon ...] -- [abi ...]
-# Psiphon needs ANDROID_NDK_HOME (cgo, GOOS=android); downloads are checked
-# against the SHA-256 sums below.
+#   scripts/fetch-natives.sh [tor|xray ...] -- [abi ...]
+# Psiphon is not a separate program any more: since 3.9.2 psiphon-tunnel-core
+# is a Go library inside libfastcore.so (core/internal/psiphon), with no local
+# proxy port. Downloads are checked against the SHA-256 sums below.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="$here/app/src/main/jniLibs"
@@ -21,8 +21,6 @@ declare -A XRAY_SHA256=(
   [x86_64]=48c266cdb9660dade968814e2f91d84e6aff534b7c3762ca3e385fb8aa475bd8
   [armeabi-v7a]=19c51e08a6562705fb1cb032a84fd87df21d7e27b194f035be7e754dbe3a97b3
 )
-PSIPHON_VERSION=v2.0.44
-PSIPHON_GO=go1.26.10
 
 what=() abis=()
 seen_sep=0
@@ -30,7 +28,7 @@ for a in "$@"; do
   if [ "$a" = "--" ]; then seen_sep=1; continue; fi
   if [ $seen_sep = 1 ]; then abis+=("$a"); else what+=("$a"); fi
 done
-[ ${#what[@]} -eq 0 ] && what=(tor xray psiphon)
+[ ${#what[@]} -eq 0 ] && what=(tor xray)
 [ ${#abis[@]} -eq 0 ] && abis=(armeabi-v7a arm64-v8a x86_64)
 
 check() { echo "$2  $1" | sha256sum -c --quiet - || { echo "checksum mismatch for $1" >&2; exit 1; }; }
@@ -58,48 +56,11 @@ fetch_xray() {
   done
 }
 
-build_psiphon() {
-  local src="$work/psiphon"
-  mkdir -p "$src"
-  curl -fsSL "https://codeload.github.com/Psiphon-Labs/psiphon-tunnel-core/tar.gz/refs/tags/$PSIPHON_VERSION" | tar xz -C "$src" --strip-components=1
-  local ndk="${ANDROID_NDK_HOME:-}" tc mod=-mod=mod
-  [ -d "$src/vendor" ] && mod=-mod=vendor
-  [ -n "$ndk" ] && tc="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
-  for abi in "${abis[@]}"; do
-    local goarch triple goarm=
-    case "$abi" in
-      arm64-v8a)   goarch=arm64; triple=aarch64-linux-android ;;
-      armeabi-v7a) goarch=arm;   triple=armv7a-linux-androideabi; goarm=7 ;;
-      x86_64)      goarch=amd64; triple=x86_64-linux-android ;;
-    esac
-    mkdir -p "$out/$abi"
-    (
-      cd "$src"
-      export GOTOOLCHAIN="$PSIPHON_GO" GOFLAGS="$mod"
-      if [ -n "$ndk" ] && CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM="$goarm" CC="$tc/bin/${triple}24-clang" \
-          CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
-          go build -trimpath -buildvcs=false -ldflags "-s -w -checklinkname=0" -o "$out/$abi/libpsiphon.so" ./ConsoleClient; then
-        echo "psiphon $abi: android build"
-      else
-        # A static Linux build runs on Android too; the config names resolvers.
-        CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM="$goarm" \
-          go build -trimpath -buildvcs=false -ldflags "-s -w" -o "$out/$abi/libpsiphon.so" ./ConsoleClient
-        echo "psiphon $abi: static linux build"
-      fi
-    )
-    ls -la "$out/$abi/libpsiphon.so"
-  done
-  # For a host smoke test.
-  if [ -n "${PSIPHON_HOST_OUT:-}" ]; then
-    (cd "$src" && GOTOOLCHAIN="$PSIPHON_GO" GOFLAGS="$mod" CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$PSIPHON_HOST_OUT" ./ConsoleClient)
-  fi
-}
-
 for w in "${what[@]}"; do
   case "$w" in
     tor) fetch_tor ;;
     xray) fetch_xray ;;
-    psiphon) build_psiphon ;;
+    psiphon) echo "psiphon: built into the core (core/internal/psiphon); nothing to fetch" ;;
     *) echo "unknown: $w" >&2; exit 1 ;;
   esac
 done
