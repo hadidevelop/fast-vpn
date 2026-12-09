@@ -116,6 +116,13 @@ func TestStackCarriesTCPAndDNS(t *testing.T) {
 		t.Fatalf("echo %q", back)
 	}
 	c.Close()
+	// The counters are added by the relay goroutines, which may finish a
+	// moment after the echo reached the app.
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if traffic.Up.Load() >= int64(len(msg)) && traffic.Down.Load() >= int64(len(msg)) {
+			break
+		}
+	}
 	if traffic.Up.Load() < int64(len(msg)) || traffic.Down.Load() < int64(len(msg)) {
 		t.Fatalf("traffic up=%d down=%d", traffic.Up.Load(), traffic.Down.Load())
 	}
