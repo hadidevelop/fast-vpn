@@ -5,8 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = "3.8.2"
-val appVersionCode = 1010
+val appVersionName = "3.9.0"
+val appVersionCode = 1011
 
 // Where the GPL source of this version is published.
 val sourceUrl = "https://github.com/hadidevelop/fast-vpn/releases"
