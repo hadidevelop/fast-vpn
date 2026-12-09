@@ -281,7 +281,14 @@ func (s *vpnSession) connect(d *service.Daemon, req tunRequest) error {
 	case streamMode(s.mode):
 		limits := map[string]time.Duration{ModeTor: torTime + 20*time.Second, ModeXray: xrayTime, ModePsiphon: psiphonTime, ModeDnstt: dnsttTime, ModeSSH: sshTime}
 		over := req.Tor != nil && req.Tor.OverMasque
-		return s.openStream(s.mode, req, limits[s.mode], over)
+		limit := limits[s.mode]
+		if req.Chain != nil && req.Chain.Outer != "" {
+			if !chainOK(s.mode, req.Chain.Outer) {
+				return fmt.Errorf("%s cannot go through %s", s.mode, req.Chain.Outer)
+			}
+			limit += chainOuterTime[req.Chain.Outer]
+		}
+		return s.openStream(s.mode, req, limit, over)
 	case s.mode == ModeAuto:
 		s.auto = true
 		if err := s.connectAuto(req); err == nil || !req.Firefox || s.ctx.Err() != nil {

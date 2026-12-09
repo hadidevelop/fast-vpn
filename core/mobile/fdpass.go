@@ -37,6 +37,8 @@ type tunRequest struct {
 	Psiphon *psiphon.Options `json:"psiphon,omitempty"`
 	Dnstt   *dnstt.Options   `json:"dnstt,omitempty"`
 	SSH     *sshtun.Options  `json:"ssh,omitempty"`
+	// Chain carries the stream mode through an outer hop (chain.go).
+	Chain *chainReq `json:"chain,omitempty"`
 }
 
 type tunReply struct {

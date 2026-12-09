@@ -17,6 +17,7 @@ import (
 	"github.com/armanlife/arman-vpn-client/core/internal/masque"
 	"github.com/armanlife/arman-vpn-client/core/internal/netstack"
 	"github.com/armanlife/arman-vpn-client/core/internal/psiphon"
+	"github.com/armanlife/arman-vpn-client/core/internal/socks"
 	"github.com/armanlife/arman-vpn-client/core/internal/sshtun"
 	"github.com/armanlife/arman-vpn-client/core/internal/tor"
 	"github.com/armanlife/arman-vpn-client/core/internal/tun"
@@ -87,14 +88,14 @@ const (
 // torPath is Tor, maybe through MASQUE.
 type torPath struct {
 	c        *tor.Client
-	upstream net.Listener
+	upstream *socks.Server
 }
 
 func (p *torPath) Dial(ctx context.Context, t string) (net.Conn, error) { return p.c.Dial(ctx, t) }
 func (p *torPath) Close() {
 	p.c.Stop()
 	if p.upstream != nil {
-		_ = p.upstream.Close()
+		p.upstream.Close()
 	}
 }
 func (p *torPath) Via() string {
@@ -180,14 +181,16 @@ func (s *vpnSession) openTor(ctx context.Context, o torReq) (streamPath, error) 
 			}
 		}
 		s.masque = e
-		ln, err := tor.ServeUpstream(func(ctx context.Context, target string) (net.Conn, error) {
+		// The upstream asks for a random login: a loopback port is open to
+		// every app on the phone.
+		ln, err := socks.Serve(func(ctx context.Context, target string) (net.Conn, error) {
 			return dialMasque(ctx, e, target)
 		})
 		if err != nil {
 			return nil, err
 		}
-		if err := c.Start(ctx, tor.Config{Upstream: ln.Addr().String(), Stall: 60 * time.Second}); err != nil {
-			_ = ln.Close()
+		if err := c.Start(ctx, tor.Config{Upstream: ln.Addr(), UpstreamUser: ln.User, UpstreamPass: ln.Pass, Stall: 60 * time.Second}); err != nil {
+			ln.Close()
 			e.Close()
 			s.masque = nil
 			return nil, fmt.Errorf("Tor over MASQUE: %w", err)
@@ -264,6 +267,10 @@ func xrayConfigs(r xrayReq) []xray.Config {
 func xrayDir() string { return filepath.Join(runDir, "xray") }
 
 func openXray(ctx context.Context, r xrayReq) (streamPath, error) {
+	return openXrayWith(ctx, r, xray.RunOptions{})
+}
+
+func openXrayWith(ctx context.Context, r xrayReq, opt xray.RunOptions) (streamPath, error) {
 	if !xray.Available() {
 		return nil, errors.New("Xray is not in this build")
 	}
@@ -275,7 +282,7 @@ func openXray(ctx context.Context, r xrayReq) (streamPath, error) {
 		if len(cs) > xrayTestMax {
 			cs = cs[:xrayTestMax]
 		}
-		res, err := xray.Test(ctx, xrayDir(), cs, xrayTestEach)
+		res, err := xray.TestWith(ctx, xrayDir(), cs, xrayTestEach, opt)
 		if err != nil {
 			return nil, err
 		}
@@ -290,7 +297,7 @@ func openXray(ctx context.Context, r xrayReq) (streamPath, error) {
 		}
 		cs = best
 	}
-	in, err := xray.Start(ctx, xrayDir(), cs[:1])
+	in, err := xray.StartWith(ctx, xrayDir(), cs[:1], opt)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +349,12 @@ func openSSH(ctx context.Context, o sshtun.Options) (streamPath, error) {
 // openStream connects a stream mode within limit and keeps it as the
 // session's path; redo reconnects it the same way.
 func (s *vpnSession) openStream(mode string, req tunRequest, limit time.Duration, overMasque bool) error {
+	// A chain: this mode carried through another (never in Auto).
+	chained := !s.auto && req.Chain != nil && req.Chain.Outer != ""
 	open := func(ctx context.Context) (streamPath, error) {
+		if chained {
+			return s.openChain(ctx, mode, req.Chain.Outer, req)
+		}
 		switch mode {
 		case ModeTor:
 			o := torReq{}
@@ -393,6 +405,13 @@ func (s *vpnSession) openStream(mode string, req tunRequest, limit time.Duration
 	s.redo = func() error {
 		ctx, cancel := context.WithTimeout(s.ctx, limit)
 		defer cancel()
+		if chained {
+			// A chain's hops keep data folders and engines of their own:
+			// the old one goes first.
+			if old := s.setPath(nil); old != nil {
+				old.Close()
+			}
+		}
 		np, err := open(ctx)
 		if err != nil {
 			return err
