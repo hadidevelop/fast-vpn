@@ -49,6 +49,23 @@ var exitSources = []exitSource{
 	{"https://get.geojs.io/v1/ip/geo.json", parseGeoJSON},
 }
 
+// cloudflareSources are the sources asked with ?sources=cloudflare: the
+// user chose to tell no one but Cloudflare (whose resolver and WARP the
+// app uses anyway) where the phone is.
+var cloudflareSources = []exitSource{
+	{"https://1.1.1.1/cdn-cgi/trace", parseTrace},
+	{"https://www.cloudflare.com/cdn-cgi/trace", parseTrace},
+}
+
+// exitSourcesFor is the list a ?sources= value names; any other value is
+// every source.
+func exitSourcesFor(name string) []exitSource {
+	if name == "cloudflare" {
+		return cloudflareSources
+	}
+	return exitSources
+}
+
 var (
 	// exitEach bounds one source; exitTotal the whole answer.
 	exitEach  = 9 * time.Second
@@ -112,7 +129,7 @@ func handleExit(w http.ResponseWriter, r *http.Request) {
 		service.WriteJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
-	e, err := lookupExit(ctx, dial)
+	e, err := lookupExitFrom(ctx, dial, exitSourcesFor(r.URL.Query().Get("sources")))
 	if err != nil {
 		service.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -130,6 +147,14 @@ type exitAnswer struct {
 // lookupExit asks every source through dial, at once, and returns the
 // first valid address (with a city when one comes soon enough).
 func lookupExit(ctx context.Context, dial exitDialer) (Exit, error) {
+	return lookupExitFrom(ctx, dial, exitSources)
+}
+
+// lookupExitFrom is lookupExit with the sources given.
+func lookupExitFrom(ctx context.Context, dial exitDialer, sources []exitSource) (Exit, error) {
+	if len(sources) == 0 {
+		return Exit{}, errors.New("no source to ask")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	tr := exitTransport(dial)
@@ -142,8 +167,8 @@ func lookupExit(ctx context.Context, dial exitDialer) (Exit, error) {
 	}
 
 	start := time.Now()
-	answers := make(chan exitAnswer, len(exitSources))
-	for i, src := range exitSources {
+	answers := make(chan exitAnswer, len(sources))
+	for i, src := range sources {
 		go func(i int, src exitSource) {
 			if i > 0 {
 				select {
@@ -161,7 +186,7 @@ func lookupExit(ctx context.Context, dial exitDialer) (Exit, error) {
 	var (
 		best    *Exit
 		errs    []error
-		pending = len(exitSources)
+		pending = len(sources)
 		wait    <-chan time.Time
 	)
 	finish := func(e Exit) Exit {
@@ -256,7 +281,7 @@ func hostOf(u string) string {
 	if i := strings.IndexByte(u, '/'); i >= 0 {
 		u = u[:i]
 	}
-	return u
+	return strings.TrimSuffix(strings.TrimPrefix(u, "["), "]")
 }
 
 func askExit(ctx context.Context, client *http.Client, src exitSource) (Exit, error) {

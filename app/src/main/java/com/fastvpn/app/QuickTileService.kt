@@ -30,7 +30,10 @@ class QuickTileService : TileService() {
     override fun onStartListening() {
         AppSettings.init(this)
         watch?.cancel()
-        // Only what the tile shows: the figures change every second.
+        // At once, as it is now (TileSync asked for this when it changed)...
+        VpnState.state.value.let { update(it.status, it.server) }
+        // ...and then as it changes; only what the tile shows: the figures
+        // change every second.
         watch = scope.launch {
             VpnState.state.map { it.status to it.server }.distinctUntilChanged().collect { (status, server) -> update(status, server) }
         }

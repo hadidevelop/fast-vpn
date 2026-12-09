@@ -10,10 +10,16 @@ import androidx.lifecycle.viewModelScope
 import com.fastvpn.app.AppExitLookup
 import com.fastvpn.app.AppSettings
 import com.fastvpn.app.ConnectionMode
+import com.fastvpn.app.AlwaysOn
+import com.fastvpn.app.CoreCrash
+import com.fastvpn.app.CoreMonitor
 import com.fastvpn.app.CoreStatus
 import com.fastvpn.app.EngineCore
 import com.fastvpn.app.EngineErrors
+import com.fastvpn.app.ExitCache
 import com.fastvpn.app.ExitInfo
+import com.fastvpn.app.IpCheck
+import com.fastvpn.app.LeakTest
 import com.fastvpn.app.Fastest
 import com.fastvpn.app.MasqueTransport
 import com.fastvpn.app.MozAccount
@@ -43,6 +49,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -63,8 +70,25 @@ data class AppEntry(val pkg: String, val label: String, val system: Boolean)
 sealed interface ExitUi {
     data object Hidden : ExitUi
     data class Loading(val direct: Boolean) : ExitUi
-    data class Ready(val ip: String, val country: String, val city: String, val direct: Boolean) : ExitUi
+    // source: the service that named it; cached: the last one found for
+    // this connection, shown while it is asked again.
+    data class Ready(
+        val ip: String,
+        val country: String,
+        val city: String,
+        val direct: Boolean,
+        val source: String = "",
+        val cached: Boolean = false,
+    ) : ExitUi
     data class Failed(val direct: Boolean) : ExitUi
+}
+
+// The leak test in Settings.
+sealed interface LeakUi {
+    data object Idle : LeakUi
+    data object Running : LeakUi
+    data class Done(val report: LeakTest.Report) : LeakUi
+    data class Failed(val message: String) : LeakUi
 }
 
 // What the address depends on: asked again when any of it changes. The
@@ -77,6 +101,7 @@ private data class ExitKey(
     val since: Long,
     val epoch: Int,
     val retry: Int,
+    val cloudflareOnly: Boolean,
 )
 
 class MainViewModel(private val app: Application) : AndroidViewModel(app) {
@@ -106,8 +131,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val scanning: StateFlow<Boolean> = _scanning
     private val _licenseBusy = MutableStateFlow(false)
     val licenseBusy: StateFlow<Boolean> = _licenseBusy
-    private val _core = MutableStateFlow<CoreStatus?>(null)
-    val core: StateFlow<CoreStatus?> = _core
+    // The core's status, asked once for the screen and the VPN service
+    // together (CoreMonitor).
+    val core: StateFlow<CoreStatus?> = CoreMonitor.status
     private val _shareBusy = MutableStateFlow(false)
     val shareBusy: StateFlow<Boolean> = _shareBusy
     private val _shareAddresses = MutableStateFlow<List<String>>(emptyList())
@@ -150,19 +176,25 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (on) refreshDirectExit()
     }
 
+    private val _leak = MutableStateFlow<LeakUi>(LeakUi.Idle)
+    val leak: StateFlow<LeakUi> = _leak
+    private var leakJob: Job? = null
+
+    private val _crash = MutableStateFlow<CoreCrash.Report?>(null)
+    val crash: StateFlow<CoreCrash.Report?> = _crash
+    val alwaysOn: StateFlow<AlwaysOn.State?> = AlwaysOn.state
+
     init {
+        AlwaysOn.load(app)
         startCore()
         refreshSystem()
-        // Status for sharing, Auto's step and WARP+; cheap, it is on
-        // loopback, but not worth waking the phone for while the app is in
-        // the background.
+        // Status for sharing, Auto's step and WARP+: while the app is on
+        // screen, from the one status poll the VPN service shares. Cheap,
+        // it is on loopback, but not worth waking the phone for while the
+        // app is in the background.
         viewModelScope.launch {
-            while (isActive) {
-                visible.first { it }
-                if (_coreReady.value) {
-                    runCatching { EngineCore.mobileStatus() }.onSuccess { if (it != _core.value) _core.value = it }
-                }
-                delay(STATUS_POLL_MS)
+            combine(visible, _coreReady) { v, ready -> v && ready }.distinctUntilChanged().collect { on ->
+                if (on) CoreMonitor.want(UI_HOLDER, STATUS_POLL_MS) else CoreMonitor.drop(UI_HOLDER)
             }
         }
         followExit()
@@ -176,10 +208,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     // while one is asked replaces it.
     private fun followExit() {
         viewModelScope.launch {
-            combine(vpn, exitRetry, directTick) { s, retry, tick ->
+            val check = settings.map { it.ipCheck }.distinctUntilChanged()
+            combine(vpn, exitRetry, directTick, check) { s, retry, tick, ipCheck ->
+                if (ipCheck == IpCheck.OFF) return@combine null
+                val cf = ipCheck == IpCheck.CLOUDFLARE
                 when (s.status) {
-                    Status.CONNECTED -> ExitKey(false, s.mode, s.connectedSince, s.exitEpoch, retry)
-                    Status.DISCONNECTED -> ExitKey(true, ConnectionMode.FIREFOX, 0, tick, retry)
+                    Status.CONNECTED -> ExitKey(false, s.mode, s.connectedSince, s.exitEpoch, retry, cf)
+                    Status.DISCONNECTED -> ExitKey(true, ConnectionMode.FIREFOX, 0, tick, retry, cf)
                     else -> null
                 }
             }.distinctUntilChanged().collectLatest { key ->
@@ -191,7 +226,16 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 // Within one connection a new question keeps the address
                 // shown until the answer comes.
                 val keep = before is ExitUi.Ready && before.direct == key.direct && !key.direct && lastExitSince == key.since
-                if (!keep) _exit.value = ExitUi.Loading(key.direct)
+                if (!keep) {
+                    // The last address of this connection, at once, marked
+                    // as the last one, while it is asked again.
+                    val cached = withContext(Dispatchers.IO) {
+                        runCatching { ExitCache.find(app, ExitCache.key(key.direct, key.mode, vpn.value.server)) }.getOrNull()
+                    }
+                    _exit.value = cached?.let {
+                        ExitUi.Ready(it.ip, it.country, it.city, key.direct, it.source, cached = true)
+                    } ?: ExitUi.Loading(key.direct)
+                }
                 lastExitSince = key.since
                 // Let a restarting engine (another location) settle, and
                 // ask only while someone can see Home.
@@ -204,7 +248,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     // The core asks through the VPN in every mode (or directly
                     // with it off).
                     got = try {
-                        EngineCore.exit(key.direct).also { AppExitLookup.log("core: ${it.ip} ${it.country} ${it.city}") }
+                        EngineCore.exit(key.direct, key.cloudflareOnly).also { AppExitLookup.log("core: ${it.ip} ${it.country} ${it.city}") }
                             .takeIf { ExitCheck.validIp(it.ip) }
                     } catch (e: CancellationException) {
                         throw e
@@ -217,7 +261,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     // it while connected.
                     if (got == null) {
                         got = try {
-                            AppExitLookup.lookup(app, throughVpn = !key.direct)
+                            AppExitLookup.lookup(app, throughVpn = !key.direct, cloudflareOnly = key.cloudflareOnly)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -230,15 +274,77 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
                 AppExitLookup.log("shown: ${got?.ip ?: "failed"}")
                 if (key.direct) lastDirectAt = android.os.SystemClock.elapsedRealtime()
+                val shownBefore = _exit.value
                 _exit.value = got?.let {
-                    ExitUi.Ready(it.ip, ExitCheck.country(it.country), ExitCheck.city(it.city), key.direct)
-                } ?: if (keep) before else ExitUi.Failed(key.direct)
+                    ExitUi.Ready(it.ip, ExitCheck.country(it.country), ExitCheck.city(it.city), key.direct, it.source)
+                } ?: when {
+                    keep -> before
+                    // The last known address stays, still marked as such.
+                    shownBefore is ExitUi.Ready && shownBefore.cached -> shownBefore
+                    else -> ExitUi.Failed(key.direct)
+                }
+                val ready = _exit.value as? ExitUi.Ready
+                if (got != null && ready != null) {
+                    // Kept for this connection, unless the check was turned
+                    // off meanwhile.
+                    val name = ExitCache.key(key.direct, key.mode, vpn.value.server)
+                    withContext(Dispatchers.IO + NonCancellable) {
+                        if (settings.value.ipCheck != IpCheck.OFF) {
+                            ExitCache.put(app, name, ExitCache.Entry(ready.ip, ready.country, ready.city, ready.source, System.currentTimeMillis()))
+                        }
+                    }
+                }
             }
         }
     }
 
     fun retryExit() {
         exitRetry.update { it + 1 }
+    }
+
+    // Privacy: the address check on Home. Off also forgets the addresses
+    // kept for each connection.
+    fun setIpCheck(c: IpCheck) {
+        AppSettings.setIpCheck(c)
+        if (c == IpCheck.OFF) viewModelScope.launch(Dispatchers.IO) { ExitCache.clear(app) }
+    }
+
+    // The leak test (LeakTest): only while connected.
+    fun runLeakTest() {
+        if (leakJob?.isActive == true) return
+        if (vpn.value.status != Status.CONNECTED) {
+            _leak.value = LeakUi.Failed(app.getString(R.string.leak_needs_vpn))
+            return
+        }
+        _leak.value = LeakUi.Running
+        leakJob = viewModelScope.launch {
+            _leak.value = try {
+                LeakUi.Done(LeakTest.run(app))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LeakUi.Failed(
+                    if ((e as? com.fastvpn.app.EngineException)?.httpCode == 409) app.getString(R.string.leak_needs_vpn)
+                    else e.message?.takeIf { it.isNotBlank() } ?: app.getString(R.string.err_generic),
+                )
+            }
+        }
+    }
+
+    fun closeLeakTest() {
+        leakJob?.cancel()
+        leakJob = null
+        _leak.value = LeakUi.Idle
+    }
+
+    // About: the core's last crash report.
+    fun loadCrash() {
+        viewModelScope.launch { _crash.value = withContext(Dispatchers.IO) { CoreCrash.last(app) } }
+    }
+
+    fun clearCrash() {
+        _crash.value = null
+        viewModelScope.launch(Dispatchers.IO) { CoreCrash.clear(app) }
     }
 
     // Home is on screen again with the VPN off: the network may have
@@ -295,6 +401,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        CoreMonitor.drop(UI_HOLDER)
         if (holding) {
             holding = false
             CoroutineScope(Dispatchers.IO).launch { EngineCore.release(UI_HOLDER) }
@@ -615,7 +722,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 val st = EngineCore.setShare(on, addresses, port, user, pass)
-                _core.value = _core.value?.copy(share = st)
+                core.value?.let { CoreMonitor.put(it.copy(share = st)) }
             } catch (e: Exception) {
                 sayError(e)
             } finally {
@@ -624,7 +731,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    val shareState: ShareState get() = _core.value?.share ?: ShareState()
+    val shareState: ShareState get() = core.value?.share ?: ShareState()
 
     // Accounts
 

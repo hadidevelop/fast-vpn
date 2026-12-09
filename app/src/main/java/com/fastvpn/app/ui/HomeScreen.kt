@@ -48,8 +48,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.ConnectionMode
+import com.fastvpn.app.ExitCache
 import com.fastvpn.app.R
 import com.fastvpn.app.Status
 import com.fastvpn.app.UiState
@@ -112,6 +116,7 @@ fun HomeScreen(
     LaunchedEffect(Unit) { vm.refreshModes() }
 
     var modesOpen by rememberSaveable { mutableStateOf(false) }
+    var errorOpen by rememberSaveable { mutableStateOf(false) }
 
     val firefox = settings.mode == ConnectionMode.FIREFOX
     val phase = if (finding) ButtonPhase.BUSY else when (vpn.status) {
@@ -238,12 +243,13 @@ fun HomeScreen(
             val bottom: @Composable () -> Unit = {
                 AnimatedVisibility(vpn.errorRes != 0, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     Column {
+                        // Short here; a tap shows all of it, with Copy.
                         Hint(
                             Ic.warning,
                             if (vpn.errorRes != 0) stringResource(vpn.errorRes) + (if (vpn.errorDetail.isNotBlank()) "\n" + vpn.errorDetail else "") else "",
-                            stringResource(R.string.dismiss),
+                            stringResource(R.string.error_details),
                             maxLines = if (compact) 2 else 3,
-                        ) { vm.clearError() }
+                        ) { errorOpen = true }
                         Spacer(Modifier.height(gap))
                     }
                 }
@@ -310,6 +316,17 @@ fun HomeScreen(
             },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+
+        val errorText = if (vpn.errorRes != 0) stringResource(vpn.errorRes) + (if (vpn.errorDetail.isNotBlank()) "\n\n" + vpn.errorDetail else "") else ""
+        GlassSheet(visible = errorOpen && vpn.errorRes != 0, title = stringResource(R.string.error_title), onDismiss = { errorOpen = false }) {
+            ErrorDetails(
+                errorText,
+                onDismissError = {
+                    errorOpen = false
+                    vm.clearError()
+                },
+            )
+        }
 
         GlassSheet(visible = modesOpen, title = stringResource(R.string.mode_title), onDismiss = { modesOpen = false }) {
             GlassTiles(options = modes, selected = settings.mode) {
@@ -485,6 +502,19 @@ private fun ExitPill(state: ExitUi, compact: Boolean, onRetry: () -> Unit) {
                     "\u2066${state.ip}\u2069", style = MaterialTheme.typography.labelLarge, color = extra.muted,
                     maxLines = 1, softWrap = false,
                 )
+                // Who named it, and whether it is the last one kept for this
+                // connection (shown while it is asked again).
+                val provider = ExitCache.providerName(state.source)
+                val note = listOfNotNull(
+                    stringResource(R.string.exit_last).takeIf { state.cached },
+                    provider.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.exit_via, it) },
+                ).joinToString(" · ")
+                if (note.isNotEmpty()) {
+                    Text(
+                        "  ·  $note", style = MaterialTheme.typography.labelSmall, color = extra.muted,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp),
+                    )
+                }
             }
             is ExitUi.Failed -> {
                 Sym(Ic.refresh, tint = extra.muted, size = 16.dp)
@@ -661,4 +691,37 @@ private fun stepName(step: String): String = when (step) {
     "dnstt" -> stringResource(R.string.mode_dnstt_short)
     "ssh" -> stringResource(R.string.mode_ssh)
     else -> step
+}
+
+// The whole error, selectable, with Copy; Dismiss clears it from Home.
+@Composable
+private fun ErrorDetails(text: String, onDismissError: () -> Unit) {
+    val context = LocalContext.current
+    val copied = stringResource(R.string.error_copied)
+    val label = stringResource(R.string.error_title)
+    Column(Modifier.fillMaxWidth()) {
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Text(
+                text, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
+                    // Android 13+ shows its own note for a copy.
+                    if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Sym(Ic.copy, tint = MaterialTheme.colorScheme.onPrimary, size = 18.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.copy))
+            }
+            OutlinedButton(onClick = onDismissError, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.dismiss)) }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
 }

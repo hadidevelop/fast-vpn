@@ -115,7 +115,12 @@ object AppExitLookup {
     )
     private const val TOTAL_MS = 12_000L
 
-    suspend fun lookup(context: Context, throughVpn: Boolean): ExitInfo? {
+    // cloudflareOnly: the privacy setting, only Cloudflare is asked.
+    fun sources(cloudflareOnly: Boolean): List<String> =
+        if (cloudflareOnly) SOURCES.filter { it.contains("1.1.1.1") || it.contains("cloudflare.com") } else SOURCES
+
+    suspend fun lookup(context: Context, throughVpn: Boolean, cloudflareOnly: Boolean = false): ExitInfo? {
+        val sources = sources(cloudflareOnly)
         val network: Network? = if (throughVpn) vpnNetwork(context) ?: run {
             log("no VPN network to bind to")
             return null
@@ -124,15 +129,15 @@ object AppExitLookup {
         }
         return withTimeoutOrNull(TOTAL_MS) {
             coroutineScope {
-                val answers = Channel<ExitInfo?>(SOURCES.size)
-                val jobs = SOURCES.mapIndexed { i, url ->
+                val answers = Channel<ExitInfo?>(sources.size)
+                val jobs = sources.mapIndexed { i, url ->
                     launch(Dispatchers.IO) {
                         kotlinx.coroutines.delay(i * 250L)
                         answers.send(ask(network, url))
                     }
                 }
                 var got: ExitInfo? = null
-                for (k in SOURCES.indices) {
+                for (k in sources.indices) {
                     val a = answers.receive() ?: continue
                     val g = got
                     got = when {
@@ -155,8 +160,12 @@ object AppExitLookup {
     }.getOrNull()
 
     private fun ask(network: Network?, url: String): ExitInfo? {
+        val u = try {
+            URL(url)
+        } catch (e: Exception) {
+            return null
+        }
         val c = try {
-            val u = URL(url)
             (if (network != null) network.openConnection(u) else u.openConnection()) as HttpsURLConnection
         } catch (e: Exception) {
             log("$url: ${e.javaClass.simpleName} ${e.message}")
@@ -183,7 +192,8 @@ object AppExitLookup {
                 }
                 buf.toString("UTF-8")
             }
-            ExitParse.parse(url, body).also { log("$url: ${if (it == null) "no address in the answer" else "ok"}") }
+            ExitParse.parse(url, body)?.copy(source = u.host)
+                .also { log("$url: ${if (it == null) "no address in the answer" else "ok"}") }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

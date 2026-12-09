@@ -4,8 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 enum class ConnectionMode {
     FIREFOX, WARP, MASQUE, AUTO, XRAY, PSIPHON, TOR, DNSTT, SSH;
@@ -36,6 +40,10 @@ enum class Language { SYSTEM, FA, EN }
 
 enum class SplitMode { OFF, EXCLUDE, ONLY }
 
+// The address check on Home: every source, Cloudflare only (the user tells
+// no one else where the phone is), or off.
+enum class IpCheck { ALL, CLOUDFLARE, OFF }
+
 data class SettingsSnapshot(
     val mode: ConnectionMode = ConnectionMode.FIREFOX,
     val theme: ThemeMode = ThemeMode.SYSTEM,
@@ -63,6 +71,9 @@ data class SettingsSnapshot(
     val torBridges: String = "",
     val torOverMasque: Boolean = false,
     val xrayConfigs: List<XrayConfig> = emptyList(),
+    // The saved configs (up to 400) are read apart from the main thread;
+    // until then xrayConfigs is empty and this is false.
+    val xrayLoaded: Boolean = false,
     val xraySubs: List<String> = Config.FREE_SUBS,
     val xrayPick: String = "",
     val psiphonRegion: String = "",
@@ -82,6 +93,7 @@ data class SettingsSnapshot(
     val sshSni: String = "",
     val sshPayload: String = "",
     val sshHostKey: String = "",
+    val ipCheck: IpCheck = IpCheck.ALL,
 ) {
     val dnsttConfigured: Boolean get() = dnsttDomain.isNotBlank() && dnsttPubKey.isNotBlank()
     val sshConfigured: Boolean get() = sshHost.isNotBlank() && sshUser.isNotBlank() && (sshPass.isNotEmpty() || sshKey.isNotBlank())
@@ -97,12 +109,34 @@ object AppSettings {
     val state: StateFlow<SettingsSnapshot> = _state
     val value: SettingsSnapshot get() = _state.value
 
+    // The Xray configs as last saved, the one copy in memory: every other
+    // setting is read again from the preferences on each change, these are
+    // not (up to 400 configs of JSON, parsed once). Read and written on
+    // one background thread, in order.
+    @Volatile
+    private var configs: List<XrayConfig> = emptyList()
+    private val configsRead = CountDownLatch(1)
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "settings-io").apply { isDaemon = true } }
+
     @Synchronized
     fun init(context: Context) {
         if (::prefs.isInitialized) return
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         secret = context.applicationContext.getSharedPreferences("private", Context.MODE_PRIVATE)
         _state.value = read()
+        io.execute {
+            val list = readConfigs(secret.getString("xray_configs", null))
+            synchronized(this) {
+                configs = list
+                configsRead.countDown()
+                _state.update { it.copy(xrayConfigs = list, xrayLoaded = true) }
+            }
+        }
+    }
+
+    // Waits (off the main thread) until the saved configs are read.
+    suspend fun awaitConfigs() {
+        _state.first { it.xrayLoaded }
     }
 
     private inline fun <reified T : Enum<T>> enumOf(key: String, default: T): T =
@@ -132,7 +166,8 @@ object AppSettings {
         torTransport = enumOf("tor_transport", TorTransport.AUTO),
         torBridges = prefs.getString("tor_bridges", "").orEmpty(),
         torOverMasque = prefs.getBoolean("tor_over_masque", false),
-        xrayConfigs = readConfigs(secret.getString("xray_configs", null)),
+        xrayConfigs = configs,
+        xrayLoaded = configsRead.count == 0L,
         xraySubs = prefs.getString("xray_subs", null)?.let { t -> t.split('\n').filter { it.isNotBlank() } } ?: Config.FREE_SUBS,
         xrayPick = secret.getString("xray_pick", "").orEmpty(),
         psiphonRegion = prefs.getString("psiphon_region", "").orEmpty(),
@@ -152,6 +187,7 @@ object AppSettings {
         sshSni = prefs.getString("ssh_sni", "").orEmpty(),
         sshPayload = prefs.getString("ssh_payload", "").orEmpty(),
         sshHostKey = prefs.getString("ssh_host_key", "").orEmpty(),
+        ipCheck = enumOf("ip_check", IpCheck.ALL),
     )
 
     private fun readConfigs(text: String?): List<XrayConfig> {
@@ -171,12 +207,12 @@ object AppSettings {
 
     private fun editSecret(block: SharedPreferences.Editor.() -> Unit) {
         secret.edit().apply(block).apply()
-        _state.value = read()
+        synchronized(this) { _state.value = read() }
     }
 
     private fun edit(block: SharedPreferences.Editor.() -> Unit) {
         prefs.edit().apply(block).apply()
-        _state.value = read()
+        synchronized(this) { _state.value = read() }
     }
 
     fun setMode(m: ConnectionMode) = edit { putString("mode2", m.name) }
@@ -206,10 +242,29 @@ object AppSettings {
         putBoolean("tor_over_masque", overMasque)
     }
 
-    fun setXrayConfigs(list: List<XrayConfig>) = editSecret { putString("xray_configs", writeConfigs(list.distinctBy { it.link }.take(MAX_CONFIGS))) }
+    // Changes the saved configs: change gets them as they are now (read
+    // first if they are not yet). The list is shown at once; it is turned
+    // into JSON and written on the settings thread.
+    fun updateXrayConfigs(change: (List<XrayConfig>) -> List<XrayConfig>) {
+        if (configsRead.count != 0L) configsRead.await()
+        val next = synchronized(this) {
+            val list = change(configs).distinctBy { it.link }.take(MAX_CONFIGS)
+            configs = list
+            _state.update { it.copy(xrayConfigs = list, xrayLoaded = true) }
+            list
+        }
+        io.execute {
+            // A later change already queued writes the newer list.
+            if (configs !== next) return@execute
+            secret.edit().putString("xray_configs", writeConfigs(next)).apply()
+        }
+    }
+
+    fun setXrayConfigs(list: List<XrayConfig>) = updateXrayConfigs { list }
     fun setXrayPick(link: String) = editSecret { putString("xray_pick", link) }
     fun setXraySubs(subs: List<String>) = edit { putString("xray_subs", subs.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")) }
     fun setPsiphonRegion(region: String) = edit { putString("psiphon_region", region) }
+    fun setIpCheck(c: IpCheck) = edit { putString("ip_check", c.name) }
 
     fun setDnstt(domain: String, pubkey: String, resolver: String, user: String, pass: String) {
         secret.edit().putString("dnstt_socks_user", user).putString("dnstt_socks_pass", pass).apply()

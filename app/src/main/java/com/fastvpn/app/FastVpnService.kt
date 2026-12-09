@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
@@ -19,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.fastvpn.app.ui.Countries
@@ -53,6 +56,18 @@ class FastVpnService : VpnService() {
         // How often (in status ticks of a second) sharing checks that it
         // listens on the phone's current Wi-Fi and hotspot addresses.
         private const val SHARE_FOLLOW_TICKS = 5
+
+        // The speed line in the notification: at most this often, and only
+        // while the screen is on (nobody reads it otherwise, and each update
+        // wakes the system UI).
+        private const val NOTIF_SPEED_MS = 3_000L
+
+        // How often the service needs the core's status with the screen
+        // off: only to follow the state, so less often.
+        private const val STATUS_SCREEN_OFF_MS = 3_000L
+
+        // The holder name in CoreMonitor.
+        private const val MONITOR = "vpn"
     }
 
     // How a session ended: what to tell the user, and whether trying again
@@ -72,7 +87,15 @@ class FastVpnService : VpnService() {
 
     private var engineHeld = false
     private var sessionStart = 0L
-    private var lastNotif = ""
+    private var lastTitle = ""
+    private var lastText = ""
+
+    @Volatile
+    private var lastSpeedAt = 0L
+
+    @Volatile
+    private var screenOn = true
+    private var screenReceiver: BroadcastReceiver? = null
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(Lang.wrap(base))
@@ -105,6 +128,7 @@ class FastVpnService : VpnService() {
         }
         // ACTION_CONNECT, the always-on VPN (android.net.VpnService), or a
         // restart of the service by the system.
+        AlwaysOn.record(this)
         if (!goForeground()) {
             VpnState.disconnected(R.string.err_generic)
             stopSelf()
@@ -123,6 +147,8 @@ class FastVpnService : VpnService() {
 
     override fun onDestroy() {
         scope.cancel()
+        CoreMonitor.drop(MONITOR)
+        stopWatchingScreen()
         stopWatchingNetwork()
         if (engineHeld) {
             engineHeld = false
@@ -213,7 +239,9 @@ class FastVpnService : VpnService() {
         watchNetwork()
         val mtu = if (mode.tunnel) Config.MTU_WARP else Config.MTU_FIREFOX
         val masque = MasqueOptions(s.masqueSni, s.masqueTransport.wire)
-        EngineCore.sendTun(this, pfd, mode.wire, mtu, masque, firefoxReady, ModeRequest.of(s))?.let { err ->
+        // The Xray configs are read apart from the main thread at start.
+        AppSettings.awaitConfigs()
+        EngineCore.sendTun(this, pfd, mode.wire, mtu, masque, firefoxReady, ModeRequest.of(AppSettings.value))?.let { err ->
             val res = when (mode) {
                 ConnectionMode.WARP -> R.string.err_warp_failed
                 ConnectionMode.MASQUE -> R.string.err_masque_failed
@@ -227,21 +255,35 @@ class FastVpnService : VpnService() {
             }
             return Ended(res, err)
         }
-        return monitor(mode)
+        return monitor()
     }
 
-    // Follows the core's state each second until the session ends.
-    private suspend fun monitor(mode: ConnectionMode): Ended {
+    // Follows the core's state until the session ends: each second with
+    // the screen on, less often with it off. The status comes from
+    // CoreMonitor, which the screen shares, so the core is asked once for
+    // both.
+    private suspend fun monitor(): Ended {
+        watchScreen()
+        CoreMonitor.want(MONITOR, statusInterval())
+        try {
+            return follow()
+        } finally {
+            CoreMonitor.drop(MONITOR)
+        }
+    }
+
+    private fun statusInterval() = if (screenOn) Config.STATUS_INTERVAL_MS else STATUS_SCREEN_OFF_MS
+
+    private suspend fun follow(): Ended {
         var named = false
         var tick = 0
+        var seq = CoreMonitor.samples.value.seq
         while (true) {
-            delay(Config.STATUS_INTERVAL_MS)
+            val sample = CoreMonitor.next(seq)
+            seq = sample.seq
             tick++
-            val st = try {
-                EngineCore.mobileStatus()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            val st = sample.status
+            if (sample.failed || st == null) {
                 if (!EngineCore.isRunning) return Ended(R.string.err_engine_stopped)
                 continue
             }
@@ -261,7 +303,7 @@ class FastVpnService : VpnService() {
                     val cur = VpnState.state.value
                     if (!named || tick % 15 == 0 || cur.status != Status.CONNECTED) {
                         // A failed read keeps the name already shown.
-                        val got = locationName(st.mode, st.auto)
+                        val got = locationName(st)
                         val (name, code) = got
                             ?: (cur.server.ifEmpty { getString(R.string.status_connected) } to cur.serverCode)
                         VpnState.connected(name, code, sessionStart)
@@ -273,10 +315,7 @@ class FastVpnService : VpnService() {
                         }
                         if (got != null) named = true
                     }
-                    updateNotification(
-                        getString(R.string.notif_speed, Format.speed(st.down), Format.speed(st.up)),
-                        title = getString(R.string.notif_connected, VpnState.state.value.server),
-                    )
+                    connectedNotification(st.down, st.up)
                 }
                 "reconnecting" -> {
                     VpnState.set(Status.RECONNECTING, blocked = true)
@@ -287,6 +326,51 @@ class FastVpnService : VpnService() {
                 }
             }
         }
+    }
+
+    // The connected notification: the server at once, the speeds every few
+    // seconds and only while the screen is on.
+    private fun connectedNotification(down: Long, up: Long) {
+        val title = getString(R.string.notif_connected, VpnState.state.value.server)
+        val now = SystemClock.elapsedRealtime()
+        val speedDue = screenOn && (lastSpeedAt == 0L || now - lastSpeedAt >= NOTIF_SPEED_MS)
+        val titleChanged = title != lastTitle
+        if (!speedDue && !titleChanged) return
+        val text = if (speedDue || lastSpeedAt == 0L) {
+            lastSpeedAt = now
+            getString(R.string.notif_speed, Format.speed(down), Format.speed(up))
+        } else {
+            lastText
+        }
+        updateNotification(text, title = title)
+    }
+
+    private fun watchScreen() {
+        if (screenReceiver != null) return
+        screenOn = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                screenOn = intent.action == Intent.ACTION_SCREEN_ON
+                // On again: the next status shows the speeds at once.
+                if (screenOn) lastSpeedAt = 0L
+                CoreMonitor.want(MONITOR, statusInterval())
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        runCatching {
+            // System broadcasts; RECEIVER_NOT_EXPORTED is enough for them.
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, filter, RECEIVER_NOT_EXPORTED) else registerReceiver(r, filter)
+            screenReceiver = r
+        }
+    }
+
+    private fun stopWatchingScreen() {
+        val r = screenReceiver ?: return
+        screenReceiver = null
+        runCatching { unregisterReceiver(r) }
     }
 
     private var engineDetail = ""
@@ -306,7 +390,9 @@ class FastVpnService : VpnService() {
     // The place the traffic leaves from: the country in the phone's language,
     // and the city only when the server names one.
     // Null when the core could not be asked.
-    private suspend fun locationName(mode: String, auto: Boolean): Pair<String, String>? {
+    private suspend fun locationName(st: CoreStatus): Pair<String, String>? {
+        val mode = st.mode
+        val auto = st.auto
         val prefix = if (auto) getString(R.string.mode_auto) + " · " else ""
         if (mode == "warp") {
             val w = runCatching { EngineCore.warp() }.getOrNull()
@@ -318,8 +404,8 @@ class FastVpnService : VpnService() {
             "dnstt" to R.string.mode_dnstt, "ssh" to R.string.mode_ssh,
         )[mode]
         if (stream != null) {
-            val st = runCatching { EngineCore.mobileStatus() }.getOrNull()
-            val via = st?.via.orEmpty()
+            // The status just read names it: no second question.
+            val via = st.via
             return prefix + getString(stream) + (if (via.isNotEmpty()) " ($via)" else "") to "warp"
         }
         if (mode == "masque") {
@@ -535,6 +621,7 @@ class FastVpnService : VpnService() {
                 }
             }
             withContext(Dispatchers.Main) {
+                stopWatchingScreen()
                 stopWatchingNetwork()
                 sessionStart = 0L
                 stopping = false
@@ -603,11 +690,11 @@ class FastVpnService : VpnService() {
             .build()
     }
 
-    // Skips updates that change nothing; the speed line changes each second.
+    // Skips updates that change nothing.
     private fun updateNotification(text: String, title: String = getString(R.string.app_name)) {
-        val key = "$title|$text"
-        if (key == lastNotif) return
-        lastNotif = key
+        if (title == lastTitle && text == lastText) return
+        lastTitle = title
+        lastText = text
         try {
             getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text, title))
         } catch (e: Exception) {

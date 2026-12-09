@@ -106,8 +106,9 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
     val testing by vm.modesState.xrayTesting.collectAsStateWithLifecycle()
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.importXrayFile(it) } }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { vm.importXrayQr(it) } }
-    LaunchedEffect(Unit) {
-        if (s.xrayConfigs.none { it.fromSub } && s.xraySubs.isNotEmpty()) vm.refreshXraySubs()
+    // Once the saved configs are read (apart from the main thread).
+    LaunchedEffect(s.xrayLoaded) {
+        if (s.xrayLoaded && s.xrayConfigs.none { it.fromSub } && s.xraySubs.isNotEmpty()) vm.refreshXraySubs()
     }
     // The first time the list is opened (nothing measured yet), every config
     // is pinged by itself, once the subscriptions are in.

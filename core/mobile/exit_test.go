@@ -223,7 +223,7 @@ func sourcesCert(t *testing.T) (tls.Certificate, *x509.Certificate) {
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 	}
-	for _, src := range exitSources {
+	for _, src := range append(append([]exitSource{}, exitSources...), exitSource{url: leakV6URL}) {
 		h := hostOf(src.url)
 		if ip := net.ParseIP(h); ip != nil {
 			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)

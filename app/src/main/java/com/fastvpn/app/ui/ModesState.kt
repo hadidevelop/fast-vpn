@@ -67,8 +67,7 @@ private fun MainViewModel.addConfigs(found: List<XrayConfig>, skipped: Int, erro
         if (error.isNotBlank()) _say(error) else say(R.string.xray_nothing_found)
         return
     }
-    val s = settings.value
-    AppSettings.setXrayConfigs(found + s.xrayConfigs)
+    AppSettings.updateXrayConfigs { found + it }
     say(R.string.xray_added, found.size)
     if (skipped > 0) say(R.string.xray_skipped, skipped)
 }
@@ -130,9 +129,8 @@ fun MainViewModel.importXrayQr(uri: Uri) {
 }
 
 fun MainViewModel.removeXrayConfig(link: String) {
-    val s = settings.value
-    AppSettings.setXrayConfigs(s.xrayConfigs.filter { it.link != link })
-    if (s.xrayPick == link) AppSettings.setXrayPick("")
+    AppSettings.updateXrayConfigs { list -> list.filter { it.link != link } }
+    if (settings.value.xrayPick == link) AppSettings.setXrayPick("")
 }
 
 fun MainViewModel.pickXray(link: String) {
@@ -168,8 +166,7 @@ fun MainViewModel.refreshXraySubs() {
                 if (p == null || p.configs.isEmpty()) failed++ else got += p.configs
             }
             if (got.isNotEmpty()) {
-                val own = settings.value.xrayConfigs.filter { !it.fromSub }
-                AppSettings.setXrayConfigs(own + got.map { it.copy(fromSub = true) })
+                AppSettings.updateXrayConfigs { list -> list.filter { !it.fromSub } + got.map { it.copy(fromSub = true) } }
                 say(R.string.xray_subs_updated, got.size)
             } else if (failed > 0) {
                 say(R.string.xray_subs_failed)
@@ -229,7 +226,7 @@ fun MainViewModel.cancelXrayPing() {
 fun MainViewModel.dropFailedXray() {
     val res = modesState._results.value
     if (res.isEmpty()) return
-    AppSettings.setXrayConfigs(settings.value.xrayConfigs.filter { (res[it.link]?.ping ?: 1) > 0 })
+    AppSettings.updateXrayConfigs { list -> list.filter { (res[it.link]?.ping ?: 1) > 0 } }
 }
 
 // Tor

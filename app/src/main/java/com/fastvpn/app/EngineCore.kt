@@ -71,7 +71,20 @@ data class XrayResult(val index: Int, val name: String, val ping: Long, val erro
 // The public address the traffic leaves from, its country (ISO code, upper
 // case; empty when unknown) and city (empty when unknown). direct: the
 // phone's own address, asked with the VPN off.
-data class ExitInfo(val ip: String, val country: String, val city: String = "", val direct: Boolean = false)
+data class ExitInfo(
+    val ip: String,
+    val country: String,
+    val city: String = "",
+    val direct: Boolean = false,
+    // The service that named the address (its host name).
+    val source: String = "",
+)
+
+// What the leak test found through the VPN (GET /api/mobile/leak): each
+// address with its country, or why there is none.
+data class LeakProbe(val ip: String, val country: String, val error: String)
+
+data class LeakResult(val ipv4: LeakProbe, val ipv6: LeakProbe, val dnsResolvers: List<String>, val dnsError: String)
 
 // Events of the streamed Xray ping; indexes are into the links sent.
 sealed interface XrayPingEvent {
@@ -146,6 +159,9 @@ object EngineCore {
     private const val COMMAND_TIMEOUT_MS = 60_000L
     private const val QUIT_TIMEOUT_MS = 3_000L
 
+    // Questions allowed a longer wait than this take their own connection.
+    private const val LINK_MAX_TIMEOUT_MS = 30_000
+
     private val lock = Mutex()
     private var process: Process? = null
     private var stdin: BufferedWriter? = null
@@ -157,6 +173,15 @@ object EngineCore {
     @Volatile
     private var token = ""
     private val holders = mutableSetOf<String>()
+
+    // The kept-alive connection the short questions share (CoreLink).
+    @Volatile
+    private var link: CoreLink? = null
+
+    // Set before the core is stopped on purpose, so its end is not taken
+    // for a crash.
+    @Volatile
+    private var stopping: Process? = null
 
     fun binary(context: Context): File = File(context.applicationInfo.nativeLibraryDir, BINARY)
 
@@ -222,6 +247,9 @@ object EngineCore {
             ).directory(dir)
             pb.environment()["HOME"] = dir.absolutePath
             pb.environment()["TMPDIR"] = app.cacheDir.absolutePath
+            // A crash report the core left from its last run is read by the
+            // core at this start (and removed): keep a copy for About first.
+            CoreCrash.keepGoReport(app, dir)
             val p = pb.start()
             process = p
             val out = BufferedReader(InputStreamReader(p.inputStream))
@@ -231,12 +259,22 @@ object EngineCore {
             }
             stdout = out
             Thread({
+                val tail = CoreCrash.Tail()
                 try {
                     // The core's log may name accounts or addresses; it goes to
                     // logcat only in debug builds. It is always read, so the
-                    // pipe never fills and stalls the core.
-                    p.errorStream.bufferedReader().forEachLine { if (BuildConfig.DEBUG) Log.i("EngineLog", it) }
+                    // pipe never fills and stalls the core. Only a crash (a Go
+                    // panic or fatal error and what follows it) is kept.
+                    p.errorStream.bufferedReader().forEachLine {
+                        if (BuildConfig.DEBUG) Log.i("EngineLog", it)
+                        tail.add(it)
+                    }
                 } catch (_: IOException) {
+                }
+                // The core ended without being asked to: keep what it said.
+                if (stopping !== p) {
+                    val code = runCatching { p.waitFor() }.getOrDefault(-1)
+                    if (code != 0 || tail.crashed) CoreCrash.keepExit(app, code, tail)
                 }
             }, "engine-log").apply { isDaemon = true }.start()
             try {
@@ -246,7 +284,9 @@ object EngineCore {
                     throw EngineException(first.removePrefix("error ").ifBlank { "Engine core did not start" })
                 }
                 token = File(dir, "local-api.token").readText().trim()
-                base = "http://" + first.removePrefix("ready ").trim()
+                val address = first.removePrefix("ready ").trim()
+                base = "http://$address"
+                link = address.substringAfterLast(':').toIntOrNull()?.let { CoreLink(address.substringBeforeLast(':').removeSurrounding("[", "]"), it) }
                 Log.i(TAG, "core ready at $base")
             } catch (e: Exception) {
                 cleanup()
@@ -258,6 +298,8 @@ object EngineCore {
     private fun cleanup() {
         base = ""
         token = ""
+        link?.close()
+        link = null
         runCatching { stdin?.close() }
         runCatching { stdout?.close() }
         stdin = null
@@ -267,6 +309,7 @@ object EngineCore {
     }
 
     private fun kill(p: Process) {
+        stopping = p
         p.destroy()
         if (Build.VERSION.SDK_INT >= 26) {
             if (!p.waitFor(QUIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)) p.destroyForcibly()
@@ -277,6 +320,7 @@ object EngineCore {
         lock.withLock {
             if (onlyIfUnheld && holders.isNotEmpty()) return@withLock
             val p = process ?: return@withLock
+            stopping = p
             try {
                 stdin?.apply { write("quit\n"); flush() }
                 val deadline = SystemClock.elapsedRealtime() + QUIT_TIMEOUT_MS
@@ -312,6 +356,26 @@ object EngineCore {
     suspend fun api(method: String, path: String, body: JSONObject? = null, timeoutMs: Int = 30_000): String =
         withContext(Dispatchers.IO) {
             if (base.isEmpty()) throw EngineException("Engine core is not running")
+            // Short questions go over the kept connection; a long one (a
+            // download, a test) would hold it up, so it takes its own.
+            val l = link
+            if (l != null && timeoutMs <= LINK_MAX_TIMEOUT_MS) {
+                val tag = Any()
+                val closer = coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { l.abort(tag) }
+                val r = try {
+                    l.tryRequest(method, path, token, body?.toString(), timeoutMs, tag)
+                } finally {
+                    closer?.dispose()
+                }
+                if (r != null) {
+                    ensureActive()
+                    if (r.code >= 400) {
+                        val msg = runCatching { JSONObject(r.body).optString("error") }.getOrNull().orEmpty()
+                        throw EngineException(msg.ifBlank { "HTTP ${r.code}" }, r.code)
+                    }
+                    return@withContext r.body
+                }
+            }
 
             val c = URL(base + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
             // A blocking read does not see a cancel: closing the connection
@@ -658,9 +722,27 @@ object EngineCore {
     // Asked by the core through the VPN, in every mode (GET /api/mobile/exit);
     // with direct, outside it while the VPN is off. The core asks several
     // sources at once and answers within 15 s.
-    suspend fun exit(direct: Boolean = false): ExitInfo {
-        val j = JSONObject(api("GET", "/api/mobile/exit" + if (direct) "?direct=1" else "", timeoutMs = 20_000))
-        return ExitInfo(j.optString("ip"), j.optString("country"), j.optString("city"), j.optBoolean("direct"))
+    // cloudflareOnly: only Cloudflare is asked (the privacy setting).
+    suspend fun exit(direct: Boolean = false, cloudflareOnly: Boolean = false): ExitInfo {
+        val q = listOfNotNull("direct=1".takeIf { direct }, "sources=cloudflare".takeIf { cloudflareOnly })
+        val path = "/api/mobile/exit" + if (q.isEmpty()) "" else "?" + q.joinToString("&")
+        val j = JSONObject(api("GET", path, timeoutMs = 20_000))
+        return ExitInfo(j.optString("ip"), j.optString("country"), j.optString("city"), j.optBoolean("direct"), j.optString("source"))
+    }
+
+    // The leak test through the VPN (core/mobile/leak.go); a 409 means the
+    // VPN is off.
+    suspend fun leak(): LeakResult {
+        val j = JSONObject(api("GET", "/api/mobile/leak", timeoutMs = 25_000))
+        fun probe(o: JSONObject?) = LeakProbe(o?.optString("ip").orEmpty(), o?.optString("country").orEmpty(), o?.optString("error").orEmpty())
+        val dns = j.optJSONObject("dns")
+        val res = dns?.optJSONArray("resolvers")
+        return LeakResult(
+            probe(j.optJSONObject("ipv4")),
+            probe(j.optJSONObject("ipv6")),
+            if (res == null) emptyList() else (0 until res.length()).map { res.optString(it) }.filter { it.isNotEmpty() },
+            dns?.optString("error").orEmpty(),
+        )
     }
 
     // The streamed ping of every config (POST /api/mobile/xray/ping with

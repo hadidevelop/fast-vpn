@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,7 +39,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.AppSettings
 import com.fastvpn.app.Config
 import com.fastvpn.app.ConnectionMode
+import com.fastvpn.app.IpCheck
 import com.fastvpn.app.Language
+import com.fastvpn.app.LeakTest
 import com.fastvpn.app.MasqueTransport
 import com.fastvpn.app.MozAccount
 import com.fastvpn.app.R
@@ -64,6 +68,8 @@ fun SettingsScreen(
     val strictDns by vm.privateDnsStrict.collectAsStateWithLifecycle()
     val coverage by vm.iranCoverage.collectAsStateWithLifecycle()
     val core by vm.core.collectAsStateWithLifecycle()
+    val alwaysOn by vm.alwaysOn.collectAsStateWithLifecycle()
+    val leak by vm.leak.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         vm.refreshMozilla()
@@ -108,7 +114,20 @@ fun SettingsScreen(
             SwitchRow(Ic.shieldLock, stringResource(R.string.kill_switch), stringResource(R.string.kill_switch_hint), s.killSwitch, onChange = AppSettings::setKillSwitch)
             SwitchRow(Ic.sync, stringResource(R.string.auto_reconnect), stringResource(R.string.auto_reconnect_hint), s.autoReconnect, onChange = AppSettings::setAutoReconnect)
             SwitchRow(Ic.restart, stringResource(R.string.connect_on_boot), null, s.connectOnBoot, onChange = AppSettings::setConnectOnBoot)
-            NavRow(Ic.shield, stringResource(R.string.always_on), stringResource(R.string.always_on_hint)) {
+            // Android's own switches: Always-on and Block connections
+            // without VPN live in its VPN settings; what the VPN service last
+            // saw of them is shown (Android 10+).
+            val alwaysOnState = when {
+                alwaysOn == null -> null
+                alwaysOn?.lockdown == true -> stringResource(R.string.always_on_state_lockdown)
+                alwaysOn?.alwaysOn == true -> stringResource(R.string.always_on_state_on)
+                else -> stringResource(R.string.always_on_state_off)
+            }
+            NavRow(
+                if (alwaysOn?.lockdown == true) Ic.shieldLock else Ic.shield,
+                stringResource(R.string.always_on),
+                listOfNotNull(alwaysOnState, stringResource(R.string.always_on_hint)).joinToString("\n"),
+            ) {
                 runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
@@ -118,6 +137,26 @@ fun SettingsScreen(
                 runCatching { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
+
+        SectionTitle(stringResource(R.string.privacy_section))
+        Card {
+            Column(Modifier.padding(16.dp)) {
+                Text(stringResource(R.string.ip_check), style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(8.dp))
+                Choices(
+                    listOf(
+                        IpCheck.ALL to stringResource(R.string.ip_check_all),
+                        IpCheck.CLOUDFLARE to stringResource(R.string.ip_check_cloudflare),
+                        IpCheck.OFF to stringResource(R.string.ip_check_off),
+                    ),
+                    s.ipCheck, vm::setIpCheck,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(stringResource(R.string.ip_check_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+            }
+            NavRow(Ic.search, stringResource(R.string.leak_test), stringResource(R.string.leak_test_hint), onClick = vm::runLeakTest)
+        }
+        if (leak != LeakUi.Idle) LeakDialog(leak, onAgain = vm::runLeakTest, onClose = vm::closeLeakTest)
 
         SectionTitle(stringResource(R.string.routing_section))
         Card {
@@ -287,5 +326,75 @@ private fun AccountItem(a: MozAccount, vm: MainViewModel) {
             TextButton(onClick = { vm.refreshAccount(a.id) }) { Text(stringResource(R.string.refresh_quota)) }
             OutlinedButton(onClick = { vm.removeAccount(a.id) }) { Text(stringResource(R.string.remove)) }
         }
+    }
+}
+
+// The leak test's answer: one row each for IPv4, IPv6 and DNS.
+@Composable
+private fun LeakDialog(state: LeakUi, onAgain: () -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.leak_test)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (state) {
+                    LeakUi.Running, LeakUi.Idle -> Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.padding(end = 12.dp))
+                        Text(stringResource(R.string.leak_running))
+                    }
+                    is LeakUi.Failed -> Text(state.message)
+                    is LeakUi.Done -> {
+                        val r = state.report
+                        val none = stringResource(R.string.leak_none)
+                        fun side(x: LeakTest.Side) = if (x.ip.isEmpty()) none else "\u2066${x.ip}\u2069" + if (x.country.isNotEmpty()) " (${x.country})" else ""
+                        LeakRow(
+                            "IPv4", r.v4,
+                            listOf(stringResource(R.string.leak_via_vpn, side(r.v4Vpn)), stringResource(R.string.leak_direct, side(r.v4Direct))),
+                        )
+                        LeakRow(
+                            "IPv6", r.v6,
+                            listOfNotNull(
+                                stringResource(R.string.leak_via_vpn, side(r.v6Vpn)),
+                                stringResource(R.string.leak_direct, side(r.v6Direct)),
+                                when (r.v6Routed) {
+                                    true -> if (r.v6Vpn.ip.isEmpty()) stringResource(R.string.leak_v6_blocked) else null
+                                    false -> stringResource(R.string.leak_v6_not_routed)
+                                    null -> null
+                                },
+                            ),
+                        )
+                        fun list(l: List<String>) = if (l.isEmpty()) none else l.joinToString(", ") { "\u2066$it\u2069" }
+                        LeakRow(
+                            "DNS", r.dns,
+                            listOf(stringResource(R.string.leak_via_vpn, list(r.dnsVpn)), stringResource(R.string.leak_direct, list(r.dnsDirect))),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onAgain, enabled = state != LeakUi.Running) { Text(stringResource(R.string.leak_again)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onClose) { Text(stringResource(R.string.dismiss)) }
+        },
+    )
+}
+
+@Composable
+private fun LeakRow(title: String, verdict: LeakTest.Verdict, lines: List<String>) {
+    val (label, color) = when (verdict) {
+        LeakTest.Verdict.OK -> stringResource(R.string.leak_ok) to MaterialTheme.colorScheme.tertiary
+        LeakTest.Verdict.LEAK -> stringResource(R.string.leak_found) to MaterialTheme.colorScheme.error
+        LeakTest.Verdict.UNKNOWN -> stringResource(R.string.leak_unknown) to LocalExtra.current.muted
+    }
+    Column {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Sym(if (verdict == LeakTest.Verdict.LEAK) Ic.warning else Ic.checkCircle, tint = color, size = 18.dp)
+            Spacer(Modifier.padding(start = 6.dp))
+            Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text(label, style = MaterialTheme.typography.labelLarge, color = color)
+        }
+        lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted) }
     }
 }

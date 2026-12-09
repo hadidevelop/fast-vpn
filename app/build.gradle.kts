@@ -5,8 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = "3.8.1"
-val appVersionCode = 1009
+val appVersionName = "3.8.2"
+val appVersionCode = 1010
 
 // Where the GPL source of this version is published.
 val sourceUrl = "https://github.com/hadidevelop/fast-vpn/releases"
@@ -50,9 +50,13 @@ android {
 
     buildTypes {
         release {
-            // No R8: the WebView bridge and JSON keys are looked up by name.
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // R8: smaller and faster on armv7. What is reached by name is
+            // kept in proguard-rules.pro (the WebView bridge, the manifest's
+            // components, any gomobile/JNI library put in libs/). JSON is
+            // read with org.json and string keys, so nothing there needs it.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             isDebuggable = false
             if (releaseStore != null) signingConfig = signingConfigs.getByName("release")
         }
@@ -118,6 +122,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.11.0")
     // The update download, as a foreground worker that outlives the screen.
     implementation("androidx.work:work-runtime-ktx:2.11.2")
+    // Installs the Baseline Profile (src/main/baseline-prof.txt and the
+    // libraries' own) on installs outside Play, for a faster first start.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.webkit:webkit:1.17.1")
     implementation("com.google.zxing:core:3.5.3")
 

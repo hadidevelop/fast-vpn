@@ -30,6 +30,7 @@ func registerModesAPI() {
 	service.HandleAPI("POST /api/mobile/xray/test", handleXrayTest)
 	service.HandleAPI("POST /api/mobile/xray/ping", handleXrayPing)
 	service.HandleAPI("GET /api/mobile/exit", handleExit)
+	service.HandleAPI("GET /api/mobile/leak", handleLeak)
 	service.HandleAPI("GET /api/mobile/fetch", handleFetch)
 	service.HandleAPI("GET /api/mobile/tor", handleTorStatus)
 	service.HandleAPI("POST /api/mobile/tor/bridges", handleTorBridges)

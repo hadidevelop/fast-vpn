@@ -3,9 +3,11 @@ package com.fastvpn.app
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.SystemClock
@@ -46,19 +48,27 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // A foreground service keeps the process and its network through
         // Doze and battery savers (Samsung included). Android 12+ may refuse
         // to start one while the app is in the background (an automatic
-        // download): the work then runs as a plain job within its time, and
-        // a stop resumes later where it was.
-        try {
+        // download; an expedited job on 12+ is not a foreground service
+        // either): the work then runs as a plain job within its time, a stop
+        // resumes later where it was, and the progress is shown in a plain
+        // notification of the same id instead, so it is never missing.
+        // Android 13+ shows neither without POST_NOTIFICATIONS (asked for by
+        // the app on the first connect and on the update button).
+        val foreground = try {
             setForeground(foregroundInfo(app, version, 0, -1))
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // Not allowed now; carry on without it.
+            false
         }
+        if (!foreground) postProgress(app, version, 0, -1)
         return coroutineScope {
             val progress = launch {
                 var lastAt = 0L
                 var lastPct = -1
+                var asForeground = foreground
                 Updater.state.collect { st ->
                     if (st !is UpdateState.Downloading) return@collect
                     val pct = if (st.total > 0) (st.done * 100 / st.total).toInt() else -1
@@ -66,13 +76,20 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     if (pct == lastPct || now - lastAt < PROGRESS_EVERY_MS) return@collect
                     lastPct = pct
                     lastAt = now
-                    runCatching { setForeground(foregroundInfo(app, st.release.version, st.done, st.total)) }
+                    if (asForeground) {
+                        // Refused later (rare): the plain notification from here on.
+                        asForeground = runCatching { setForeground(foregroundInfo(app, st.release.version, st.done, st.total)) }.isSuccess
+                    }
+                    if (!asForeground) postProgress(app, st.release.version, st.done, st.total)
                 }
             }
             val outcome = try {
                 Updater.runDownloadWork(app, manual, runAttemptCount)
             } finally {
                 progress.cancel()
+                // The foreground one goes with the service; a plain one is
+                // taken away here (the result is told by Updater).
+                if (!foreground) cancelProgress(app)
             }
             when (outcome) {
                 Updater.WorkOutcome.DONE -> Result.success()
@@ -103,6 +120,24 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             // One download at a time, on one file: a download that is there
             // goes on (a tap asked for it to install, see Updater.install).
             WorkManager.getInstance(app).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        }
+
+        private fun canNotify(context: Context): Boolean =
+            Build.VERSION.SDK_INT < 33 ||
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+        // The progress as a plain notification, when Android would not let
+        // the work run as a foreground service.
+        private fun postProgress(context: Context, version: String, done: Long, total: Long) {
+            if (!canNotify(context)) return
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.notify(PROGRESS_ID, progressNotification(Lang.wrap(context), version, done, total))
+            }
+        }
+
+        private fun cancelProgress(context: Context) {
+            runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(PROGRESS_ID) }
         }
 
         private fun foregroundInfo(context: Context, version: String, done: Long, total: Long): ForegroundInfo {
@@ -145,6 +180,9 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 .setContentIntent(open)
                 .setProgress(if (known) 1000 else 0, if (known) (done * 1000 / total).toInt() else 0, !known)
             if (text.isNotEmpty()) b.setContentText(text)
+            // Android 12+ holds a foreground service's notification back for
+            // up to ten seconds; a download is worth showing at once.
+            if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             return b.build()
         }
     }

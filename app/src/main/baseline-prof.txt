@@ -1,0 +1,36 @@
+# Baseline Profile: the classes and methods of the first start (Home on
+# screen) and of connecting, compiled ahead of time by Android when the app
+# is installed (androidx.profileinstaller does it for installs outside
+# Play). The libraries (Compose, coroutines, WorkManager) bring their own.
+# Written by hand from the start path; AGP maps it through R8's renaming.
+HSPLcom/fastvpn/app/FastVpnApp;->**(**)**
+HSPLcom/fastvpn/app/TileSync**;->**(**)**
+HSPLcom/fastvpn/app/MainActivity**;->**(**)**
+HSPLcom/fastvpn/app/AppSettings**;->**(**)**
+HSPLcom/fastvpn/app/SettingsSnapshot;->**(**)**
+HSPLcom/fastvpn/app/Lang**;->**(**)**
+HSPLcom/fastvpn/app/VpnState**;->**(**)**
+HSPLcom/fastvpn/app/UiState;->**(**)**
+HSPLcom/fastvpn/app/EngineCore**;->**(**)**
+HSPLcom/fastvpn/app/CoreLink**;->**(**)**
+HSPLcom/fastvpn/app/CoreMonitor**;->**(**)**
+HSPLcom/fastvpn/app/CoreStatus;->**(**)**
+HSPLcom/fastvpn/app/KeyVault**;->**(**)**
+HSPLcom/fastvpn/app/ExitCache**;->**(**)**
+HSPLcom/fastvpn/app/FastVpnService**;->**(**)**
+HSPLcom/fastvpn/app/VpnControl**;->**(**)**
+HSPLcom/fastvpn/app/ModeRequest;->**(**)**
+HSPLcom/fastvpn/app/QuickTileService**;->**(**)**
+HSPLcom/fastvpn/app/ui/MainViewModel**;->**(**)**
+HSPLcom/fastvpn/app/ui/HomeScreenKt**;->**(**)**
+HSPLcom/fastvpn/app/ui/ConnectButtonKt**;->**(**)**
+HSPLcom/fastvpn/app/ui/GlassKt**;->**(**)**
+HSPLcom/fastvpn/app/ui/CommonKt**;->**(**)**
+HSPLcom/fastvpn/app/ui/ThemeKt**;->**(**)**
+HSPLcom/fastvpn/app/ui/IconsKt**;->**(**)**
+HSPLcom/fastvpn/app/ui/Ic;->**(**)**
+HSPLcom/fastvpn/app/ui/Countries;->**(**)**
+HSPLcom/fastvpn/app/ui/Format;->**(**)**
+HSPLcom/fastvpn/app/ui/MotionKt**;->**(**)**
+HSPLcom/fastvpn/app/ui/EffectsKt**;->**(**)**
+Lcom/fastvpn/app/**;

@@ -300,7 +300,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
 
             Screen.SHARE -> ShareScreen(vm = vm, onBack = ::back)
 
-            Screen.ABOUT -> AboutScreen(onBack = ::back)
+            Screen.ABOUT -> AboutScreen(vm, onBack = ::back)
 
             Screen.SIGN_IN -> SignInScreen(
                 state = signIn,
