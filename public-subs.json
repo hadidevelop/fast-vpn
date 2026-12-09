@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "subs": [
+    {"id": "pulse_top", "name": "PulseConfigs · Iran top", "url": "https://raw.githubusercontent.com/drmikecrypto/PulseConfigs/main/top5_iran.txt"},
+    {"id": "pulse_verified", "name": "PulseConfigs · verified", "url": "https://raw.githubusercontent.com/drmikecrypto/PulseConfigs/main/verified/configs_base64.txt"},
+    {"id": "barry_far", "name": "barry-far/V2ray-Config", "url": "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Sub1.txt"},
+    {"id": "mahdibland", "name": "mahdibland/V2RayAggregator", "url": "https://raw.githubusercontent.com/mahdibland/V2RayAggregator/master/Eternity"},
+    {"id": "matinghanbari", "name": "MatinGhanbari/v2ray-configs", "url": "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/subs/sub1.txt"}
+  ]
+}

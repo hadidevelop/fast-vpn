@@ -10,6 +10,21 @@ out="$here/app/src/main/jniLibs"
 api=24
 version="${CORE_VERSION:-0.0.0-fastvpn}"
 abis=("$@")
+
+# The update key's public half (internal/signing.Key). The app uses it to
+# check the signed list of public subscriptions (public-subs.json and its
+# .sig, made by core/tools/sign with the same key as the desktop updates).
+# From FASTVPN_UPDATE_PUBKEY (base64, public), or derived from the private
+# key when ARMAN_VPN_SIGNING_KEY or ARMAN_VPN_SIGNING_KEY_FILE is set.
+# Without it the build accepts no signed list and the app keeps its
+# built-in one.
+pubkey="${FASTVPN_UPDATE_PUBKEY:-}"
+if [ -z "$pubkey" ] && { [ -n "${ARMAN_VPN_SIGNING_KEY:-}" ] || [ -n "${ARMAN_VPN_SIGNING_KEY_FILE:-}" ]; }; then
+  pubkey="$(cd "$core" && go run ./tools/sign -public)"
+fi
+keyflag=""
+[ -n "$pubkey" ] && keyflag="-X github.com/armanlife/arman-vpn-client/core/internal/signing.Key=$pubkey"
+
 [ ${#abis[@]} -eq 0 ] && abis=(armeabi-v7a arm64-v8a x86_64)
 
 ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-}}}"
@@ -40,7 +55,7 @@ for abi in "${abis[@]}"; do
     CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
     CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM="$goarm" CC="$cc" \
       go build -trimpath -buildvcs=false -tags with_gvisor \
-        -ldflags "-s -w -checklinkname=0 -X github.com/armanlife/arman-vpn-client/core/internal/version.Current=$version" \
+        -ldflags "-s -w -checklinkname=0 -X github.com/armanlife/arman-vpn-client/core/internal/version.Current=$version $keyflag" \
         -o "$out/$abi/libfastcore.so" ./cmd/fastvpn-core
   )
   ls -la "$out/$abi/libfastcore.so"

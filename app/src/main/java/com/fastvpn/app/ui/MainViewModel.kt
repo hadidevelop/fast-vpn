@@ -189,8 +189,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val crash: StateFlow<CoreCrash.Report?> = _crash
     val alwaysOn: StateFlow<AlwaysOn.State?> = AlwaysOn.state
 
+    // The signed list of public subscriptions (PublicSubs), checked by the core.
+    fun refreshPublicSubs(force: Boolean = false) {
+        viewModelScope.launch { runCatching { com.fastvpn.app.PublicSubs.refresh(app, force) } }
+    }
+
     init {
         AlwaysOn.load(app)
+        com.fastvpn.app.PublicSubs.load(app)
         startCore()
         refreshSystem()
         // Status for sharing, Auto's step and WARP+: while the app is on

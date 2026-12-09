@@ -106,6 +106,8 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
     val busy by vm.modesState.xrayBusy.collectAsStateWithLifecycle()
     val pinging by vm.modesState.xrayPinging.collectAsStateWithLifecycle()
     val testing by vm.modesState.xrayTesting.collectAsStateWithLifecycle()
+    val publicList by com.fastvpn.app.PublicSubs.state.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.refreshPublicSubs() }
     // Combined through Psiphon or Tor (no UDP): configs that need UDP are marked.
     val noUdpChain = s.chainOn && s.chainInner == com.fastvpn.app.ConnectionMode.XRAY && !com.fastvpn.app.ChainRules.carriesUdp(s.chainOuter)
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.importXrayFile(it) } }
@@ -196,7 +198,15 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
                 SectionTitle(stringResource(R.string.public_subs))
                 Card {
                     Hint(Ic.warning, stringResource(R.string.public_subs_notice))
-                    Config.PUBLIC_SUBS.forEach { p ->
+                    // The signed list from the repository once one was
+                    // accepted, else the built-in one.
+                    Text(
+                        if (publicList.signedVersion > 0) stringResource(R.string.public_subs_signed, publicList.signedVersion)
+                        else stringResource(R.string.public_subs_builtin),
+                        style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    publicList.subs.forEach { p ->
                         SwitchRow(null, p.name, p.url.removePrefix("https://raw.githubusercontent.com/"), p.id in s.publicSubs) { on ->
                             if (on && !s.publicSubsWarned) warnFor = p.id else vm.setPublicSub(p.id, on)
                         }

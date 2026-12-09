@@ -34,6 +34,31 @@ store password) are optional. CI reads them from the repository secrets
 `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`, and a
 `v*` tag publishes a release with the APKs and the source.
 
+## Signed list of public subscriptions
+
+The app reads the list of public Xray subscriptions from `public-subs.json` on
+`main` and takes it only with a valid detached signature in
+`public-subs.json.sig`, checked by the core against the update key
+(`core/internal/signing`, Ed25519, the same key and check as the desktop
+updates). The list's `version` only grows: the app refuses a list older than
+one it has accepted. Without a good signature (or in a build without the
+key) the app keeps its built-in list (`Config.PUBLIC_SUBS`).
+
+To publish a change (the private key is never in the repository or CI of
+this app):
+
+```sh
+# 1. edit public-subs.json and raise "version"
+# 2. sign it with the update key (ARMAN_VPN_SIGNING_KEY, base64, or ARMAN_VPN_SIGNING_KEY_FILE)
+cd core && go run ./tools/sign ../public-subs.json      # writes ../public-subs.json.sig
+# 3. commit both files to main
+```
+
+Builds embed the public half from `FASTVPN_UPDATE_PUBKEY` (CI: the repository
+variable of that name; `cd core && go run ./tools/sign -public` prints it), or
+derive it when `ARMAN_VPN_SIGNING_KEY` / `ARMAN_VPN_SIGNING_KEY_FILE` is set
+(`scripts/build-core.sh`).
+
 ## License
 
 GPL-3.0. See `LICENSE` and `NOTICE.md`.

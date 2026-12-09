@@ -32,6 +32,7 @@ func registerModesAPI() {
 	service.HandleAPI("GET /api/mobile/exit", handleExit)
 	service.HandleAPI("GET /api/mobile/leak", handleLeak)
 	service.HandleAPI("GET /api/mobile/fetch", handleFetch)
+	service.HandleAPI("GET /api/mobile/public-subs", handlePublicSubs)
 	service.HandleAPI("GET /api/mobile/tor", handleTorStatus)
 	service.HandleAPI("POST /api/mobile/tor/bridges", handleTorBridges)
 }

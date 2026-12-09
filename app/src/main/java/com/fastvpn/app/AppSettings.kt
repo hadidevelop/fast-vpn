@@ -120,7 +120,7 @@ data class SettingsSnapshot(
 
     // Every subscription address to download: the user's, then the public ones on.
     val allSubs: List<String>
-        get() = (xraySubs + Config.PUBLIC_SUBS.filter { it.id in publicSubs }.map { it.url }).distinct()
+        get() = (xraySubs + PublicSubs.current.filter { it.id in publicSubs }.map { it.url }).distinct()
 
     val dnsttConfigured: Boolean get() = dnsttDomain.isNotBlank() && dnsttPubKey.isNotBlank()
     val sshConfigured: Boolean get() = sshHost.isNotBlank() && sshUser.isNotBlank() && (sshPass.isNotEmpty() || sshKey.isNotBlank())
@@ -149,6 +149,8 @@ object AppSettings {
     fun init(context: Context) {
         if (::prefs.isInitialized) return
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // The ids of the public subscriptions come from the list in use.
+        PublicSubs.load(context)
         secret = context.applicationContext.getSharedPreferences("private", Context.MODE_PRIVATE)
         migrateSubs()
         ensureShareLogin()
@@ -200,7 +202,7 @@ object AppSettings {
         xrayConfigs = configs,
         xrayLoaded = configsRead.count == 0L,
         xraySubs = prefs.getString("xray_subs", null)?.let { t -> t.split('\n').filter { it.isNotBlank() } }.orEmpty(),
-        publicSubs = prefs.getStringSet("public_subs", emptySet()).orEmpty().filter { id -> Config.PUBLIC_SUBS.any { it.id == id } }.toSet(),
+        publicSubs = prefs.getStringSet("public_subs", emptySet()).orEmpty().filter { id -> PublicSubs.current.any { it.id == id } }.toSet(),
         publicSubsWarned = prefs.getBoolean("public_subs_warned", false),
         subsUpdatedAt = prefs.getLong("subs_updated_at", 0L),
         xrayPick = secret.getString("xray_pick", "").orEmpty(),
@@ -314,7 +316,7 @@ object AppSettings {
     fun setXrayConfigs(list: List<XrayConfig>) = updateXrayConfigs { list }
     fun setXrayPick(link: String) = editSecret { putString("xray_pick", link) }
     fun setXraySubs(subs: List<String>) = edit { putString("xray_subs", subs.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")) }
-    fun setPublicSubs(ids: Set<String>) = edit { putStringSet("public_subs", ids.filter { id -> Config.PUBLIC_SUBS.any { it.id == id } }.toSet()) }
+    fun setPublicSubs(ids: Set<String>) = edit { putStringSet("public_subs", ids.filter { id -> PublicSubs.current.any { it.id == id } }.toSet()) }
     fun setPublicSubsWarned() = edit { putBoolean("public_subs_warned", true) }
     fun setSubsUpdatedAt(t: Long) = edit { putLong("subs_updated_at", t) }
 

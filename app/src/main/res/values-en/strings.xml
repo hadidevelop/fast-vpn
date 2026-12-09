@@ -437,6 +437,8 @@
     <string name="xray_subs_never">Not updated yet. Pull the list down to update.</string>
     <string name="public_subs">Public subscriptions</string>
     <string name="public_subs_notice">Free lists that others publish on GitHub. Off until you turn one on.</string>
+    <string name="public_subs_signed">Signed list from the app\'s repository (version %1$d)</string>
+    <string name="public_subs_builtin">Built-in list (no signed list fetched or verified yet)</string>
     <string name="public_subs_warn_title">Unknown public servers</string>
     <string name="public_subs_warn_body">These subscriptions are collected and published by unknown third parties, and their servers are unknown to us. There is no promise of privacy, security or reliability, and whoever runs a server can see unencrypted traffic. Do not use them to sign in to sensitive accounts (banking, email, messengers).</string>
     <string name="public_subs_warn_ok">I understand, turn on</string>

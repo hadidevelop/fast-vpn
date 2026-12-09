@@ -450,6 +450,8 @@
     <string name="xray_subs_never">هنوز به‌روزرسانی نشده است. برای به‌روزرسانی، فهرست را به پایین بکشید.</string>
     <string name="public_subs">ساب‌های عمومی</string>
     <string name="public_subs_notice">فهرست‌های رایگانی که دیگران در گیت‌هاب منتشر می‌کنند. خاموش‌اند تا خودتان روشنشان کنید.</string>
+    <string name="public_subs_signed">فهرست امضاشده از مخزن برنامه (نسخهٔ %1$d)</string>
+    <string name="public_subs_builtin">فهرست درون برنامه (فهرست امضاشده هنوز گرفته یا تأیید نشده)</string>
     <string name="public_subs_warn_title">سرورهای عمومی ناشناس</string>
     <string name="public_subs_warn_body">این ساب‌ها را اشخاص ثالث ناشناس جمع‌آوری و منتشر می‌کنند و سرورهایشان را نمی‌شناسیم. هیچ تضمینی برای حریم خصوصی، امنیت یا پایداری آن‌ها نیست و گردانندهٔ سرور می‌تواند ترافیک رمزنشده را ببیند. برای ورود به حساب‌های حساس (بانک، ایمیل، پیام‌رسان‌ها) از آن‌ها استفاده نکنید.</string>
     <string name="public_subs_warn_ok">متوجه شدم، روشن کن</string>
