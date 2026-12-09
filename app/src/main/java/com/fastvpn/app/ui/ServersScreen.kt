@@ -51,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.Config
 import com.fastvpn.app.ConnectionMode
@@ -289,9 +290,11 @@ internal fun ServerRow(
         Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { lead() }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
+            // Long names (subscriptions) wrap to two lines and shrink a
+            // little rather than end in "…".
+            FitText(
                 if (ltr) "\u2066$title\u2069" else title,
-                style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge, maxLines = 2, minSize = 11.sp,
             )
             if (!subtitle.isNullOrEmpty()) {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)

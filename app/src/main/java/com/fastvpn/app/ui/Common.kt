@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.fastvpn.app.R
 
 val springSoft = spring<Float>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
@@ -102,10 +104,7 @@ fun GlassTopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope
             contentAlignment = Alignment.Center,
         ) { Sym(Ic.back, description = stringResource(R.string.back), size = 22.dp) }
         Spacer(Modifier.width(12.dp))
-        Text(
-            title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        FitText(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), minSize = 14.sp)
         actions()
     }
 }
@@ -277,7 +276,6 @@ fun Row2(
             if (!subtitle.isNullOrEmpty()) {
                 Text(
                     subtitle, style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -336,6 +334,8 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Un
     Row(
         modifier
             .fillMaxWidth()
+            // Every choice as tall as the tallest: a label wraps, none is cut.
+            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
             .glass(RoundedCornerShape(50), dark)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -351,6 +351,7 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Un
             Box(
                 Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .graphicsLayer { scaleX = scale; scaleY = scale }
                     .clip(RoundedCornerShape(50))
                     .background(Brush.linearGradient(listOf(Brand.Violet, Brand.Cyan)), alpha = glow)
@@ -361,7 +362,7 @@ fun <T> Choices(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Un
                     .padding(vertical = 10.dp, horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fg)
+                FitText(label, style = MaterialTheme.typography.labelLarge, color = fg, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
     }
@@ -383,10 +384,12 @@ fun Hint(@DrawableRes icon: Int, text: String, action: String? = null, maxLines:
         Sym(icon, tint = MaterialTheme.colorScheme.onErrorContainer, size = 20.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
-                maxLines = maxLines, overflow = TextOverflow.Ellipsis,
-            )
+            if (maxLines == Int.MAX_VALUE) {
+                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+            } else {
+                // Where room is short (Home): smaller type, never "…".
+                FitText(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer, maxLines = maxLines, minSize = 9.sp)
+            }
             if (action != null) {
                 Spacer(Modifier.height(4.dp))
                 Text(action, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onErrorContainer)

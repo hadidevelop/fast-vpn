@@ -681,6 +681,8 @@ class FastVpnService : VpnService() {
             .setSmallIcon(R.drawable.ic_stat_vpn)
             .setContentTitle(title)
             .setContentText(text)
+            // Expanded, the whole line shows (Persian server names are long).
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)

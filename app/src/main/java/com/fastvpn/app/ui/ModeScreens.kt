@@ -205,7 +205,7 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     if (pinging) {
                         OutlinedButton(onClick = { vm.cancelXrayPing() }, modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.xray_ping_stop, measured, s.xrayConfigs.size), maxLines = 1)
+                            FitText(stringResource(R.string.xray_ping_stop, measured, s.xrayConfigs.size), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                     } else {
                         Button(onClick = { vm.pingXray() }, enabled = !busy && hasConfigs, modifier = Modifier.weight(1f)) {
@@ -287,7 +287,7 @@ private fun PickRow(title: String, subtitle: String, selected: Boolean, onRemove
     ) {
         RadioButton(selected = selected, onClick = onClick)
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            FitText(title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle.isNotEmpty()) Muted(subtitle)
         }
         if (onRemove != null) {

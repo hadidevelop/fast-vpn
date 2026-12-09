@@ -51,6 +51,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -214,7 +216,7 @@ fun GlassPill(title: String, value: String, onClick: () -> Unit, modifier: Modif
         Spacer(Modifier.width(10.dp))
         Text(title, style = MaterialTheme.typography.labelLarge, color = LocalExtra.current.muted)
         Spacer(Modifier.width(6.dp))
-        Text(value, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        FitText(value, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.width(6.dp))
         Sym(Ic.chevron, tint = LocalExtra.current.muted, size = 18.dp)
     }
@@ -319,7 +321,7 @@ fun <T> GlassTiles(options: List<Pair<T, String>>, selected: T, columns: Int = 3
     val haptics = LocalHapticFeedback.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         options.chunked(columns).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { (value, label) ->
                     val on = value == selected
                     val interaction = remember { MutableInteractionSource() }
@@ -331,7 +333,9 @@ fun <T> GlassTiles(options: List<Pair<T, String>>, selected: T, columns: Int = 3
                     Box(
                         Modifier
                             .weight(1f)
-                            .height(64.dp)
+                            // At least 64 dp; taller when a label wraps.
+                            .heightIn(min = 64.dp)
+                            .fillMaxHeight()
                             .graphicsLayer { scaleX = scale; scaleY = scale }
                             .glass(shape, dark)
                             .background(Brush.linearGradient(listOf(Brand.Violet, Brand.Cyan)), alpha = glow)
@@ -341,10 +345,10 @@ fun <T> GlassTiles(options: List<Pair<T, String>>, selected: T, columns: Int = 3
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = fg,
-                            modifier = Modifier.padding(horizontal = 6.dp),
+                        FitText(
+                            label, style = MaterialTheme.typography.titleSmall, color = fg,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                     }
                 }

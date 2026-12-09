@@ -81,6 +81,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.ExitCache
@@ -229,7 +230,8 @@ fun HomeScreen(
                     Text(
                         stringResource(R.string.app_name),
                         style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f), maxLines = 1, softWrap = false,
+                        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = (if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium).fontSize),
                     )
                     if (rtl) {
                         Spacer(Modifier.width(12.dp))
@@ -385,7 +387,7 @@ private fun ServerCard(
                             else -> R.string.warp_servers
                         },
                     ),
-                    style = MaterialTheme.typography.labelMedium, color = extra.muted, maxLines = 1,
+                    style = MaterialTheme.typography.labelMedium, color = extra.muted,
                 )
                 AnimatedContent(
                     label,
@@ -394,7 +396,7 @@ private fun ServerCard(
                             (slideOutVertically(tween(160)) { -it / 2 } + fadeOut(tween(120)))
                     },
                     label = "location",
-                ) { l -> Text(l, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                ) { l -> FitText(l, style = MaterialTheme.typography.titleMedium) }
             }
             Sym(Ic.chevron, tint = extra.muted, size = 20.dp)
         }
@@ -471,7 +473,6 @@ private fun ExitPill(state: ExitUi, compact: Boolean, onRetry: () -> Unit) {
                     Spacer(Modifier.width(6.dp))
                     Text(
                         stringResource(R.string.exit_direct), style = MaterialTheme.typography.labelLarge, color = Brand.Amber,
-                        maxLines = 1,
                     )
                     Text("  ·  ", style = MaterialTheme.typography.labelLarge, color = extra.muted)
                 }
@@ -494,9 +495,8 @@ private fun ExitPill(state: ExitUi, compact: Boolean, onRetry: () -> Unit) {
                 if (state.country.isNotEmpty()) {
                     val country = Countries.anyName(context, state.country)
                     val place = if (state.city.isNotEmpty()) stringResource(R.string.city_country, country, state.city) else country
-                    Text(
-                        place, style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = if (state.direct) 110.dp else 170.dp),
+                    FitText(
+                        place, style = MaterialTheme.typography.labelLarge, modifier = Modifier.widthIn(max = if (state.direct) 110.dp else 170.dp),
                     )
                     Text("  ·  ", style = MaterialTheme.typography.labelLarge, color = extra.muted)
                 }
@@ -513,16 +513,15 @@ private fun ExitPill(state: ExitUi, compact: Boolean, onRetry: () -> Unit) {
                     provider.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.exit_via, it) },
                 ).joinToString(" · ")
                 if (note.isNotEmpty()) {
-                    Text(
-                        "  ·  $note", style = MaterialTheme.typography.labelSmall, color = extra.muted,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp),
+                    FitText(
+                        "  ·  $note", style = MaterialTheme.typography.labelSmall, color = extra.muted, modifier = Modifier.widthIn(max = 120.dp), minSize = 8.sp,
                     )
                 }
             }
             is ExitUi.Failed -> {
                 Sym(Ic.refresh, tint = extra.muted, size = 16.dp)
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.exit_ip_failed), style = MaterialTheme.typography.labelLarge, color = extra.muted, maxLines = 1)
+                Text(stringResource(R.string.exit_ip_failed), style = MaterialTheme.typography.labelLarge, color = extra.muted)
             }
             else -> {
                 Sym(Ic.globe, tint = extra.muted, size = 16.dp)
@@ -584,7 +583,11 @@ private fun StatusLine(vpn: UiState, finding: Boolean, compact: Boolean) {
         Text(
             it, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center,
             color = if (vpn.status == Status.CONNECTED) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            maxLines = 2, overflow = TextOverflow.Clip,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+                minFontSize = 12.sp,
+                maxFontSize = (if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge).fontSize,
+            ),
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -628,7 +631,7 @@ private fun Stat(@DrawableRes icon: Int, title: String, value: String, total: St
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Sym(icon, tint = tint, size = 18.dp)
                 Spacer(Modifier.width(4.dp))
-                Text(title, style = MaterialTheme.typography.labelMedium, color = LocalExtra.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                FitText(title, style = MaterialTheme.typography.labelMedium, color = LocalExtra.current.muted, minSize = 8.sp)
             }
             Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
             RollingText(value, style = MaterialTheme.typography.titleSmall)

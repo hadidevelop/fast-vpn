@@ -121,8 +121,8 @@ fun AppPickerScreen(vm: MainViewModel, onBack: () -> Unit) {
                             AppIcon(a.pkg)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(a.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(a.pkg, style = MaterialTheme.typography.bodySmall, color = extra.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                FitText(a.label, style = MaterialTheme.typography.bodyLarge)
+                                FitText(a.pkg, style = MaterialTheme.typography.bodySmall, color = extra.muted)
                             }
                             Checkbox(on, { chosen = if (on) chosen - a.pkg else chosen + a.pkg })
                         }
