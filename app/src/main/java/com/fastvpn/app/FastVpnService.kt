@@ -87,6 +87,8 @@ class FastVpnService : VpnService() {
 
     private var engineHeld = false
     private var sessionStart = 0L
+    // The connection history (on the phone only) of the session running now.
+    private val history = ConnectionHistory.Recorder()
     private var lastTitle = ""
     private var lastText = ""
 
@@ -158,6 +160,7 @@ class FastVpnService : VpnService() {
             }
         }
         closeTun()
+        saveHistory()
         if (VpnState.isActive) VpnState.disconnected()
         super.onDestroy()
     }
@@ -175,6 +178,7 @@ class FastVpnService : VpnService() {
                 Log.e(TAG, "session failed", e)
                 Ended(R.string.err_generic, e.message.orEmpty())
             }
+            saveHistory()
             val s = AppSettings.value
             // The kill switch implies trying again: tearing the TUN down on a
             // failure would let traffic out around the VPN. A failure that
@@ -241,7 +245,8 @@ class FastVpnService : VpnService() {
         val masque = MasqueOptions(s.masqueSni, s.masqueTransport.wire)
         // The Xray configs are read apart from the main thread at start.
         AppSettings.awaitConfigs()
-        EngineCore.sendTun(this, pfd, mode.wire, mtu, masque, firefoxReady, ModeRequest.of(AppSettings.value))?.let { err ->
+        val learned = if (mode == ConnectionMode.AUTO) AutoLearn.firstFor(this) else emptyList()
+        EngineCore.sendTun(this, pfd, mode.wire, mtu, masque, firefoxReady, ModeRequest.of(AppSettings.value, learned))?.let { err ->
             val res = when (mode) {
                 ConnectionMode.WARP -> R.string.err_warp_failed
                 ConnectionMode.MASQUE -> R.string.err_masque_failed
@@ -276,6 +281,7 @@ class FastVpnService : VpnService() {
 
     private suspend fun follow(): Ended {
         var named = false
+        var learned = false
         var tick = 0
         var seq = CoreMonitor.samples.value.seq
         while (true) {
@@ -300,6 +306,12 @@ class FastVpnService : VpnService() {
             when (st.state) {
                 "connected" -> {
                     if (sessionStart == 0L) sessionStart = SystemClock.elapsedRealtime()
+                    history.connected(st.mode, st.auto, st.totalDown, st.totalUp)
+                    // Auto: remember which step worked on this network.
+                    if (!learned && st.auto && st.autoStep.isNotEmpty()) {
+                        learned = true
+                        runCatching { AutoLearn.record(this, st.autoStep) }
+                    }
                     val cur = VpnState.state.value
                     if (!named || tick % 15 == 0 || cur.status != Status.CONNECTED) {
                         // A failed read keeps the name already shown.
@@ -599,6 +611,10 @@ class FastVpnService : VpnService() {
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) }
     }
 
+    private fun saveHistory() {
+        history.end()?.let { e -> runCatching { ConnectionHistory.add(this, e) } }
+    }
+
     private fun stop(errorRes: Int, detail: String = "") {
         if (stopping) return
         stopping = true
@@ -621,6 +637,7 @@ class FastVpnService : VpnService() {
                 }
             }
             withContext(Dispatchers.Main) {
+                saveHistory()
                 stopWatchingScreen()
                 stopWatchingNetwork()
                 sessionStart = 0L

@@ -150,6 +150,8 @@ fun SettingsScreen(
         }
         if (leak != LeakUi.Idle) LeakDialog(leak, onAgain = vm::runLeakTest, onClose = vm::closeLeakTest)
 
+        ToolsSection(vm)
+
         SectionTitle(stringResource(R.string.routing_section))
         Card {
             val iranHint = if (s.mode.tunnel && Build.VERSION.SDK_INT < 33 && coverage >= 0) {

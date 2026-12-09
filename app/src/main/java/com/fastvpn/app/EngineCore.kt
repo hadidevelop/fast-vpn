@@ -103,11 +103,15 @@ data class XrayParsed(val configs: List<XrayConfig>, val skipped: Int, val error
 // Which helper programs this build has.
 data class ModesAvailable(val tor: Boolean = true, val xray: Boolean = true, val psiphon: Boolean = true)
 
+data class SpeedResult(val ok: Boolean, val error: String, val pingMs: Long, val downMbps: Double, val upMbps: Double)
+
 data class CoreStatus(
     val mode: String,
     val auto: Boolean,
     val via: String = "",
     val step: String = "",
+    // The Auto step that connected (learned per network, AutoLearn).
+    val autoStep: String = "",
     val state: String,
     val error: String,
     val pingMs: Long,
@@ -632,6 +636,7 @@ object EngineCore {
             auto = j.optBoolean("auto"),
             via = j.optString("via"),
             step = j.optString("step"),
+            autoStep = j.optString("auto_step"),
             state = j.optString("state"),
             error = j.optString("error"),
             pingMs = j.optLong("ping_ms", -1),
@@ -816,6 +821,15 @@ object EngineCore {
     suspend fun torFetchBridges(): Pair<Int, String> {
         val j = JSONObject(api("POST", "/api/mobile/tor/bridges", JSONObject().put("country", "ir"), timeoutMs = 90_000))
         return j.optInt("fetched") to j.optString("error")
+    }
+
+    // A short speed test through the VPN (core/mobile/speedtest.go).
+    suspend fun speedTest(): SpeedResult {
+        val j = JSONObject(api("POST", "/api/mobile/speedtest", JSONObject(), timeoutMs = 75_000))
+        return SpeedResult(
+            ok = j.optBoolean("ok"), error = j.optString("error"), pingMs = j.optLong("ping_ms"),
+            downMbps = j.optDouble("down_mbps", 0.0), upMbps = j.optDouble("up_mbps", 0.0),
+        )
     }
 
     suspend fun torFetched(): Int = JSONObject(api("GET", "/api/mobile/tor")).optInt("fetched")

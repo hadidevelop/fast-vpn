@@ -89,6 +89,14 @@ sealed interface ExitUi {
 }
 
 // The leak test in Settings.
+sealed interface SpeedUi {
+    data object Idle : SpeedUi
+    data object Running : SpeedUi
+    data object NeedVpn : SpeedUi
+    data class Done(val result: com.fastvpn.app.SpeedResult, val mode: com.fastvpn.app.ConnectionMode) : SpeedUi
+    data class Failed(val message: String) : SpeedUi
+}
+
 sealed interface LeakUi {
     data object Idle : LeakUi
     data object Running : LeakUi
@@ -189,6 +197,49 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val crash: StateFlow<CoreCrash.Report?> = _crash
     val alwaysOn: StateFlow<AlwaysOn.State?> = AlwaysOn.state
 
+    // The speed test through the VPN.
+    private val _speed = MutableStateFlow<SpeedUi>(SpeedUi.Idle)
+    val speed: StateFlow<SpeedUi> = _speed
+    private var speedJob: Job? = null
+
+    fun runSpeedTest() {
+        if (_speed.value == SpeedUi.Running) return
+        val st = vpn.value
+        if (st.status != Status.CONNECTED) {
+            _speed.value = SpeedUi.NeedVpn
+            return
+        }
+        _speed.value = SpeedUi.Running
+        speedJob = viewModelScope.launch {
+            _speed.value = runCatching { EngineCore.speedTest() }.fold(
+                { r -> if (r.ok) SpeedUi.Done(r, st.mode) else SpeedUi.Failed(r.error) },
+                { e -> SpeedUi.Failed(e.message.orEmpty()) },
+            )
+        }
+    }
+
+    fun closeSpeedTest() {
+        speedJob?.cancel()
+        speedJob = null
+        _speed.value = SpeedUi.Idle
+    }
+
+    // History and Auto's learning, both kept on the phone only.
+    val history: StateFlow<List<com.fastvpn.app.ConnectionHistory.Entry>> = com.fastvpn.app.ConnectionHistory.entries
+    private val _learned = MutableStateFlow(0)
+    val learned: StateFlow<Int> = _learned
+
+    fun refreshLearned() {
+        _learned.value = com.fastvpn.app.AutoLearn.count(app)
+    }
+
+    fun clearHistory() = com.fastvpn.app.ConnectionHistory.clear(app)
+
+    fun clearLearning() {
+        com.fastvpn.app.AutoLearn.clear(app)
+        refreshLearned()
+    }
+
     // The signed list of public subscriptions (PublicSubs), checked by the core.
     fun refreshPublicSubs(force: Boolean = false) {
         viewModelScope.launch { runCatching { com.fastvpn.app.PublicSubs.refresh(app, force) } }
@@ -197,6 +248,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     init {
         AlwaysOn.load(app)
         com.fastvpn.app.PublicSubs.load(app)
+        com.fastvpn.app.ConnectionHistory.load(app)
         startCore()
         refreshSystem()
         // Status for sharing, Auto's step and WARP+: while the app is on

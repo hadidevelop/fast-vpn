@@ -5,8 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = "3.9.1"
-val appVersionCode = 1012
+val appVersionName = "3.9.2"
+val appVersionCode = 1013
 
 // Where the GPL source of this version is published.
 val sourceUrl = "https://github.com/hadidevelop/fast-vpn/releases"
@@ -127,6 +127,8 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.webkit:webkit:1.17.1")
     implementation("com.google.zxing:core:3.5.3")
+    // The home-screen widget (connect / disconnect and the state).
+    implementation("androidx.glance:glance-appwidget:1.2.0")
 
     implementation(platform("androidx.compose:compose-bom:2026.11.01"))
     implementation("androidx.compose.ui:ui")

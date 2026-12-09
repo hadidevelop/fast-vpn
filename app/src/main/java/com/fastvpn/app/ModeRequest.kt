@@ -8,8 +8,10 @@ object ModeRequest {
     // Configs the core tests at most; the user's own go first.
     private const val XRAY_SENT = 60
 
-    fun of(s: SettingsSnapshot): JSONObject {
+    // autoFirst: Auto's steps that worked before on this network (AutoLearn).
+    fun of(s: SettingsSnapshot, autoFirst: List<String> = emptyList()): JSONObject {
         val j = JSONObject()
+        if (autoFirst.isNotEmpty()) j.put("auto_first", JSONArray(autoFirst))
         j.put(
             "tor",
             JSONObject().put("transport", s.torTransport.wire).put("bridges", s.torBridges).put("over_masque", s.torOverMasque),
