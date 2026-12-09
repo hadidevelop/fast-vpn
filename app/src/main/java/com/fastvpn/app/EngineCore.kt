@@ -283,8 +283,10 @@ object EngineCore {
                 if (!first.startsWith("ready ")) {
                     throw EngineException(first.removePrefix("error ").ifBlank { "Engine core did not start" })
                 }
-                token = File(dir, "local-api.token").readText().trim()
                 val address = first.removePrefix("ready ").trim()
+                // The token goes with every request: only ever to loopback.
+                if (!NetUtil.isLoopbackHostPort(address)) throw EngineException("Engine core is not on loopback")
+                token = File(dir, "local-api.token").readText().trim()
                 base = "http://$address"
                 link = address.substringAfterLast(':').toIntOrNull()?.let { CoreLink(address.substringBeforeLast(':').removeSurrounding("[", "]"), it) }
                 Log.i(TAG, "core ready at $base")

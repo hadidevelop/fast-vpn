@@ -42,4 +42,11 @@ object NetUtil {
             false
         }
     }
+
+    // "127.0.0.1:port" or "[::1]:port" (the core's API address): nothing else.
+    fun isLoopbackHostPort(address: String): Boolean {
+        val host = address.substringBeforeLast(':', "").removeSurrounding("[", "]")
+        val port = address.substringAfterLast(':', "").toIntOrNull() ?: return false
+        return (host == "127.0.0.1" || host == "::1") && port in 1..65535
+    }
 }
