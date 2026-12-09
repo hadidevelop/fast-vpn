@@ -40,4 +40,16 @@ class SubsTest {
         val many = (1..1000).map { c("trojan://p@h:$it") }
         assertEquals(400, XrayDedup.merge(listOf(many), 400).size)
     }
+
+    @Test
+    fun dedupNormalizesLinks() {
+        val a = "vless://id@Server.Example.COM:443?type=ws&security=tls&sni=a.com#One"
+        val b = "VLESS://id@server.example.com:443?security=tls&sni=a.com&type=ws&fp=#Two"
+        assertEquals(XrayDedup.key(a), XrayDedup.key(b))
+        // A different server or port stays apart.
+        assertTrue(XrayDedup.key(a) != XrayDedup.key("vless://id@server.example.com:8443?type=ws&security=tls&sni=a.com"))
+        // The user part (the id) keeps its case.
+        assertTrue(XrayDedup.key("trojan://PassWord@h:1") != XrayDedup.key("trojan://password@h:1"))
+        assertEquals("vmess://abc", XrayDedup.key("vmess://abc#name"))
+    }
 }

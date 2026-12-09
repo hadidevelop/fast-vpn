@@ -77,6 +77,8 @@ class MainActivity : ComponentActivity() {
     // "Update ready: tap to install" while the app was open.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Only from this app's own notification (it carries a one-time token).
+        if (!Updater.trusted(this, intent)) return
         if (intent.action == Updater.ACTION_INSTALL_UPDATE) Updater.onInstallTapped(this)
         if (intent.action == Updater.ACTION_SHOW_UPDATE) Updater.onShowTapped(this)
     }
@@ -91,8 +93,10 @@ class MainActivity : ComponentActivity() {
         // update installs when the app leaves the screen.
         Updater.onAppStart(this)
         Updater.watch(this)
-        if (intent?.action == Updater.ACTION_INSTALL_UPDATE && savedInstanceState == null) Updater.onInstallTapped(this)
-        if (intent?.action == Updater.ACTION_SHOW_UPDATE && savedInstanceState == null) Updater.onShowTapped(this)
+        if (savedInstanceState == null && Updater.trusted(this, intent)) {
+            if (intent?.action == Updater.ACTION_INSTALL_UPDATE) Updater.onInstallTapped(this)
+            if (intent?.action == Updater.ACTION_SHOW_UPDATE) Updater.onShowTapped(this)
+        }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL

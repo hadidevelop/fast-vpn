@@ -168,8 +168,8 @@
     <string name="sharing_hint">دستگاه‌های دیگرِ همین وای‌فای یا هات‌اسپات گوشی، با پروکسی HTTP یا SOCKS5 از VPN شما استفاده کنند</string>
     <string name="sharing_on">اشتراک روشن</string>
     <string name="sharing_port">پورت</string>
-    <string name="sharing_user">نام کاربری (اختیاری)</string>
-    <string name="sharing_pass">رمز (اختیاری)</string>
+    <string name="sharing_user">نام کاربری</string>
+    <string name="sharing_pass">رمز</string>
     <string name="sharing_addresses">نشانی‌ها</string>
     <string name="sharing_no_wifi">گوشی به وای‌فای وصل نیست و هات‌اسپات هم خاموش است.</string>
     <string name="sharing_needs_vpn">اول VPN را وصل کنید.</string>
@@ -459,4 +459,8 @@
     <string name="op_infra">زیرساخت</string>
     <string name="exit_place_op">%1$s · %2$s</string>
     <string name="open_choice">تغییر</string>
+    <string name="sharing_new_login">ساختن نام کاربری و رمز تصادفی</string>
+    <string name="sharing_open_title">اشتراک بدون رمز؟</string>
+    <string name="sharing_open_body">بدون نام کاربری و رمز، هر کسی که به همین وای‌فای یا هات‌اسپات وصل باشد می‌تواند از VPN شما استفاده کند و با آی‌پی شما در اینترنت کار کند. پیشنهاد ما یک نام کاربری و رمز تصادفی است.</string>
+    <string name="sharing_open_ok">بدون رمز روشن شود</string>
 </resources>

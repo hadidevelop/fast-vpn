@@ -81,11 +81,43 @@ object CoreCrash {
             append(Build.SUPPORTED_ABIS.firstOrNull().orEmpty()).append('\n')
             append("Core crash: ").append(what).append(", ").append(stamp).append("\n\n")
         }
-        val text = (header + body).take(MAX_CHARS)
+        // Addresses, e-mails, links with logins and tokens are removed
+        // before the report is kept (it can be copied or shared).
+        val text = (header + CrashScrub.scrub(body)).take(MAX_CHARS)
         runCatching {
             val f = file(context)
             f.writeText(text)
             f.setLastModified(at)
         }
+    }
+}
+
+// Removes what could identify the user or their servers from a crash
+// report: IP addresses (but loopback), e-mail addresses, proxy links and
+// URLs with a login, UUIDs and long tokens. Go stack frames (package
+// paths, +0x offsets, goroutine numbers) stay readable.
+object CrashScrub {
+    private val LINK = Regex("\\b(?:vless|vmess|trojan|ss|ssr|hysteria2?|hy2|tuic|wireguard|socks5?h?|https?)://[^\\s\"'<>]+", RegexOption.IGNORE_CASE)
+    private val EMAIL = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+    private val UUID = Regex("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b")
+    private val V4 = Regex("(?<![\\d.])(?:(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)(?![\\d.])")
+    private val V6 = Regex("(?<![0-9A-Za-z:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![0-9A-Za-z:])")
+    private val SECRET = Regex("(?i)\\b(password|passwd|pass|token|secret|key|auth|authorization|cookie|uuid|id)\\s*[=:]\\s*[^\\s,;&]+")
+    private val TOKEN = Regex("(?<![A-Za-z0-9_\\-+/=.])[A-Za-z0-9_\\-+/=]{32,}(?![A-Za-z0-9_\\-+/=])")
+
+    fun scrub(text: String): String {
+        var t = LINK.replace(text) { m -> m.value.substringBefore("://") + "://[link]" }
+        t = EMAIL.replace(t, "[email]")
+        t = UUID.replace(t, "[id]")
+        t = SECRET.replace(t) { m -> m.groupValues[1] + "=[hidden]" }
+        t = V4.replace(t) { m -> if (m.value.startsWith("127.") || m.value == "0.0.0.0") m.value else "[ip]" }
+        t = V6.replace(t) { m ->
+            val v = m.value
+            val groups = v.split(':').count { it.isNotEmpty() }
+            // "::1" stays; times such as 12:34:56 are not addresses.
+            if (v == "::1" || v == "::") v else if ("::" in v || groups >= 5) "[ip]" else v
+        }
+        t = TOKEN.replace(t) { m -> if (m.value.contains('/') && !m.value.contains('=') ) m.value else "[token]" }
+        return t
     }
 }

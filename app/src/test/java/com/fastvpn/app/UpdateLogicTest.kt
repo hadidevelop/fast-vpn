@@ -87,4 +87,12 @@ class UpdateLogicTest {
         org.junit.Assert.assertTrue(UpdateLogic.shouldAnnounce("3.9.1", "3.10.0"))
         org.junit.Assert.assertFalse(UpdateLogic.shouldAnnounce("", ""))
     }
+
+    @Test
+    fun tokensCompare() {
+        org.junit.Assert.assertTrue(UpdateLogic.sameToken("ab12", "ab12"))
+        org.junit.Assert.assertFalse(UpdateLogic.sameToken("ab12", "ab13"))
+        org.junit.Assert.assertFalse(UpdateLogic.sameToken("", ""))
+        org.junit.Assert.assertFalse(UpdateLogic.sameToken("ab12", ""))
+    }
 }

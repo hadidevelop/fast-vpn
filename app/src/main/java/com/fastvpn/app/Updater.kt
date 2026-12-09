@@ -118,6 +118,11 @@ object Updater {
     // update row in Settings.
     const val ACTION_SHOW_UPDATE = "com.fastvpn.app.SHOW_UPDATE"
     private const val EXTRA_VERSION = "com.fastvpn.app.extra.UPDATE_VERSION"
+    // A one-time token in the notification's intent: MainActivity is
+    // exported (it is the launcher), so any app could send it
+    // INSTALL_UPDATE or SHOW_UPDATE; only an intent with the token this app
+    // put in its own notification is acted on.
+    private const val EXTRA_TOKEN = "com.fastvpn.app.extra.UPDATE_TOKEN"
     private const val CHANNEL_ID = "fastvpn_updates"
     private const val NOTIF_ID = 7301
     private const val JOB_ID = 7302
@@ -1101,6 +1106,7 @@ object Updater {
         val context = Lang.wrap(appContext)
         val open = Intent(context, MainActivity::class.java)
             .setAction(ACTION_INSTALL_UPDATE)
+            .putExtra(EXTRA_TOKEN, mintToken(ACTION_INSTALL_UPDATE))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pi = PendingIntent.getActivity(context, NOTIF_ID, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         notify(
@@ -1132,11 +1138,33 @@ object Updater {
         val context = Lang.wrap(base.applicationContext)
         val open = Intent(context, MainActivity::class.java)
             .setAction(ACTION_SHOW_UPDATE)
+            .putExtra(EXTRA_TOKEN, mintToken(ACTION_SHOW_UPDATE))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pi = PendingIntent.getActivity(context, NOTIF_ID + 2, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         if (notify(context, context.getString(R.string.update_notif_new, release.version), context.getString(R.string.update_notif_new_text), pi)) {
             prefs.edit().putString(KEY_ANNOUNCED, release.version).apply()
         }
+    }
+
+    private fun mintToken(action: String): String {
+        val b = ByteArray(16)
+        java.security.SecureRandom().nextBytes(b)
+        val t = b.joinToString("") { "%02x".format(it) }
+        prefs.edit().putString("token_$action", t).commit()
+        return t
+    }
+
+    // Whether intent is one of this app's update notifications, by its
+    // token; a token works once.
+    fun trusted(context: Context, intent: Intent?): Boolean {
+        val action = intent?.action ?: return false
+        if (action != ACTION_INSTALL_UPDATE && action != ACTION_SHOW_UPDATE) return false
+        val p = if (::prefs.isInitialized) prefs else context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val want = p.getString("token_$action", null) ?: return false
+        val got = runCatching { intent.getStringExtra(EXTRA_TOKEN) }.getOrNull() ?: return false
+        val ok = UpdateLogic.sameToken(want, got)
+        if (ok) p.edit().remove("token_$action").apply()
+        return ok
     }
 
     private fun cancelNotification(context: Context) {

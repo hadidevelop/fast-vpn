@@ -18,10 +18,30 @@ object ChainRules {
 
 // Two configs are the same when their links differ only in the name after #.
 object XrayDedup {
+    // The same server from two lists often differs only in its name (the
+    // #fragment), the case of the host or scheme, the order of the query
+    // parameters or an empty one: all of these are left out of the key.
+    // vmess:// (base64 JSON) is compared as written, without its name.
     fun key(link: String): String {
         val l = link.trim()
         if (l.startsWith("{") || !l.contains("://")) return l
-        return l.substringBefore('#')
+        val noName = l.substringBefore('#')
+        val scheme = noName.substringBefore("://").lowercase()
+        val rest = noName.substringAfter("://")
+        if (scheme == "vmess") return "$scheme://$rest"
+        val beforeQuery = rest.substringBefore('?')
+        val query = if ('?' in rest) rest.substringAfter('?') else ""
+        val at = beforeQuery.lastIndexOf('@', startIndex = beforeQuery.indexOf('/').let { if (it < 0) beforeQuery.length else it } - 1)
+        val user = if (at >= 0) beforeQuery.substring(0, at + 1) else ""
+        val hostPath = beforeQuery.substring(at + 1)
+        val host = hostPath.substringBefore('/').lowercase()
+        val path = hostPath.substringAfter('/', "").trimEnd('/')
+        val params = query.split('&').filter { it.isNotEmpty() && !it.endsWith('=') }.sorted()
+        return buildString {
+            append(scheme).append("://").append(user).append(host)
+            if (path.isNotEmpty()) append('/').append(path)
+            if (params.isNotEmpty()) append('?').append(params.joinToString("&"))
+        }
     }
 
     // Keeps the first of each config, at most max.

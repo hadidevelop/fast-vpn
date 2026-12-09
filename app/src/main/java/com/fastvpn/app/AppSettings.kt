@@ -70,6 +70,8 @@ data class SettingsSnapshot(
     val sharePort: Int = Config.SHARE_PORT,
     val shareUser: String = "",
     val sharePass: String = "",
+    // Sharing without a login, chosen after the warning.
+    val shareOpen: Boolean = false,
     val torTransport: TorTransport = TorTransport.AUTO,
     val torBridges: String = "",
     val torOverMasque: Boolean = false,
@@ -146,6 +148,7 @@ object AppSettings {
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         secret = context.applicationContext.getSharedPreferences("private", Context.MODE_PRIVATE)
         migrateSubs()
+        ensureShareLogin()
         _state.value = read()
         io.execute {
             val list = readConfigs(secret.getString("xray_configs", null))
@@ -186,6 +189,7 @@ object AppSettings {
         sharePort = prefs.getInt("share_port", Config.SHARE_PORT),
         shareUser = secret.getString("share_user", "").orEmpty(),
         sharePass = secret.getString("share_pass", "").orEmpty(),
+        shareOpen = prefs.getBoolean("share_open", false),
         torTransport = enumOf("tor_transport", TorTransport.AUTO),
         torBridges = prefs.getString("tor_bridges", "").orEmpty(),
         torOverMasque = prefs.getBoolean("tor_over_masque", false),
@@ -345,6 +349,34 @@ object AppSettings {
 
     fun setShare(port: Int, user: String, pass: String) {
         secret.edit().putString("share_user", user).putString("share_pass", pass).apply()
-        edit { putInt("share_port", port) }
+        edit {
+            putInt("share_port", port)
+            // A login turns the no-login choice off again.
+            if (user.isNotEmpty()) putBoolean("share_open", false)
+        }
     }
+
+    // Sharing without a login, after the user read the warning.
+    fun setShareOpen(open: Boolean) = edit { putBoolean("share_open", open) }
+
+    // Sharing has a random login unless the user chose none: anyone on the
+    // same Wi-Fi could otherwise use the VPN (and its exit address).
+    private fun ensureShareLogin() {
+        if (prefs.getBoolean("share_open", false)) return
+        if (!secret.getString("share_user", "").isNullOrEmpty()) return
+        val (u, p) = ShareLogin.random()
+        secret.edit().putString("share_user", u).putString("share_pass", p).apply()
+    }
+}
+
+// A random login for sharing: a short user name and a 14-character
+// password from an alphabet without look-alike characters, so it can be
+// typed on another device.
+object ShareLogin {
+    private const val ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    private val rnd = java.security.SecureRandom()
+
+    fun random(): Pair<String, String> = ("fv" + pick(5).lowercase()) to pick(14)
+
+    private fun pick(n: Int): String = buildString(n) { repeat(n) { append(ALPHABET[rnd.nextInt(ALPHABET.length)]) } }
 }

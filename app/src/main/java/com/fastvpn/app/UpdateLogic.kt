@@ -90,4 +90,9 @@ object UpdateLogic {
     // announced: once per version, never again for an older or the same one.
     fun shouldAnnounce(announced: String, version: String): Boolean =
         version.isNotBlank() && (announced.isBlank() || compareVersions(version, announced) > 0)
+
+    // Compares two tokens in constant time; empty never matches.
+    fun sameToken(want: String, got: String): Boolean =
+        want.isNotEmpty() && got.isNotEmpty() &&
+            java.security.MessageDigest.isEqual(want.toByteArray(Charsets.UTF_8), got.toByteArray(Charsets.UTF_8))
 }

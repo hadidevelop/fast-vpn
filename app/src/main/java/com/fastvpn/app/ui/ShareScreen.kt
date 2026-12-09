@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,6 +76,7 @@ fun ShareScreen(vm: MainViewModel, onBack: () -> Unit) {
     var user by rememberSaveable { mutableStateOf(settings.shareUser) }
     var pass by rememberSaveable { mutableStateOf(settings.sharePass) }
     var showPass by rememberSaveable { mutableStateOf(false) }
+    var warnOpen by rememberSaveable { mutableStateOf(false) }
     val portNum = port.toIntOrNull()?.takeIf { it in 1025..65535 }
 
     Page(stringResource(R.string.sharing), onBack) {
@@ -84,7 +86,14 @@ fun ShareScreen(vm: MainViewModel, onBack: () -> Unit) {
             SwitchRow(
                 Ic.hotspot, stringResource(R.string.sharing_on), stringResource(R.string.sharing_both), on,
                 enabled = !busy && portNum != null && (on || vpn.status == Status.CONNECTED),
-            ) { want -> vm.setShare(want, portNum ?: settings.sharePort, user.trim(), pass) }
+            ) { want ->
+                // No login: only after the warning, once.
+                if (want && (user.isBlank() || pass.isEmpty()) && !settings.shareOpen) {
+                    warnOpen = true
+                } else {
+                    vm.setShare(want, portNum ?: settings.sharePort, user.trim(), pass)
+                }
+            }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         if (vpn.status != Status.CONNECTED && !on) {
@@ -128,6 +137,17 @@ fun ShareScreen(vm: MainViewModel, onBack: () -> Unit) {
                                 }
                             },
                         )
+                        Spacer(Modifier.height(8.dp))
+                        // A fresh random login, for when the old one was shared too widely.
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = {
+                                val (u, p) = com.fastvpn.app.ShareLogin.random()
+                                user = u
+                                pass = p
+                                showPass = true
+                            },
+                            enabled = !on, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) { Text(stringResource(R.string.sharing_new_login)) }
                     }
                 }
             }
@@ -159,6 +179,31 @@ fun ShareScreen(vm: MainViewModel, onBack: () -> Unit) {
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (warnOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { warnOpen = false },
+            icon = { Sym(Ic.warning, tint = Brand.Amber) },
+            title = { Text(stringResource(R.string.sharing_open_title)) },
+            text = { Text(stringResource(R.string.sharing_open_body)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    warnOpen = false
+                    com.fastvpn.app.AppSettings.setShareOpen(true)
+                    vm.setShare(true, portNum ?: settings.sharePort, "", "")
+                }) { Text(stringResource(R.string.sharing_open_ok)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    warnOpen = false
+                    val (u, p) = com.fastvpn.app.ShareLogin.random()
+                    user = u
+                    pass = p
+                    showPass = true
+                }) { Text(stringResource(R.string.sharing_new_login)) }
+            },
+        )
     }
 }
 
