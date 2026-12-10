@@ -144,7 +144,7 @@ fun SettingsScreen(
 
         SectionTitle(stringResource(R.string.usage_section))
         Card {
-            androidx.compose.runtime.remember { Usage.init(context) }
+            androidx.compose.runtime.LaunchedEffect(Unit) { Usage.init(context) }
             val usage by Usage.state.collectAsStateWithLifecycle()
             Row2(
                 Ic.down,
