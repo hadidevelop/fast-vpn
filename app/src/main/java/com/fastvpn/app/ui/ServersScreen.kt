@@ -110,9 +110,9 @@ fun ServersScreen(vm: MainViewModel, onBack: () -> Unit, onSignIn: () -> Unit) {
     }
 }
 
-// Measured ones first, fastest on top. While a ping runs the order is held as
-// it was when it began, so rows do not jump as results come in; the list
-// sorts once the ping is done.
+// Measured ones first, fastest on top. The list sorts itself as each figure
+// comes in; the sort is stable (unmeasured rows keep their order) and the
+// rows are keyed, so they glide to their places.
 private val BySpeed = compareBy<MozLocation>({ if (it.ping > 0) 0 else 1 }, { if (it.ping > 0) it.ping else 0L })
 
 @Composable
@@ -138,17 +138,10 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
         return
     }
 
-    val frozen = remember(pinging) {
-        if (pinging) locations.sortedWith(BySpeed).mapIndexed { i, l -> l.code.uppercase() to i }.toMap() else null
-    }
-    // Sorted and filtered only when the list, the order or the query change,
-    // not on every recomposition (a streamed ping updates the list per server).
-    val shown = remember(locations, frozen, query) {
-        val sorted = if (frozen != null) {
-            locations.sortedBy { frozen[it.code.uppercase()] ?: Int.MAX_VALUE }
-        } else {
-            locations.sortedWith(BySpeed)
-        }
+    // Sorted and filtered only when the list or the query change, not on
+    // every recomposition (a streamed ping updates the list per server).
+    val shown = remember(locations, query) {
+        val sorted = locations.sortedWith(BySpeed)
         val q = query.trim()
         if (q.isEmpty()) sorted else sorted.filter {
             it.name.contains(q, true) || it.city.contains(q, true) || it.code.equals(q, true) ||
@@ -175,7 +168,13 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
             ServerRow(
                 lead = { Sym(Ic.bolt, tint = Brand.Amber, size = 30.dp) },
                 title = stringResource(R.string.moz_fastest_choice),
-                subtitle = stringResource(if (pinging) R.string.testing else R.string.fastest_hint),
+                // While a ping runs: how far it is ("12/40"), not a spinner per row.
+                subtitle = if (pinging && locations.isNotEmpty()) {
+                    stringResource(R.string.testing) + " " +
+                        Format.number((locations.size - testing.size).coerceAtLeast(0).toLong()) + "/" + Format.number(locations.size.toLong())
+                } else {
+                    stringResource(R.string.fastest_hint)
+                },
                 ping = 0, selected = fastest,
             ) { vm.selectFastest() }
             ServerRow(
@@ -191,7 +190,6 @@ private fun MozillaList(vm: MainViewModel, selected: String, onSignIn: () -> Uni
                     title = Countries.label(context, loc.code, loc.city, loc.name),
                     ping = loc.ping,
                     selected = !fastest && selected.equals(loc.code, ignoreCase = true),
-                    testing = pinging && loc.code.uppercase() in testing,
                 ) { vm.pickLocation(loc.code, loc.name) }
             }
         }
@@ -204,6 +202,7 @@ private fun MasqueList(vm: MainViewModel, selected: String) {
     val appear = rememberAppearState()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         item {
+            CloudflareWay(vm, ConnectionMode.MASQUE)
             Text(stringResource(R.string.masque_sni_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
             Spacer(Modifier.height(8.dp))
         }
@@ -227,6 +226,7 @@ private fun WarpList(vm: MainViewModel, selected: String) {
     val scanning by vm.scanning.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
         item {
+            CloudflareWay(vm, ConnectionMode.WARP)
             Text(stringResource(R.string.warp_scan_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
             Spacer(Modifier.height(12.dp))
             ServerRow(
@@ -255,6 +255,26 @@ private fun WarpList(vm: MainViewModel, selected: String) {
             }
         }
     }
+}
+
+// Cloudflare is one entry: MASQUE (the default) or WireGuard (advanced:
+// WireGuard and unknown UDP are blocked on most Iranian networks).
+@Composable
+private fun CloudflareWay(vm: MainViewModel, now: ConnectionMode) {
+    // Auto also lists WARP's gateways here; the choice is only for Cloudflare.
+    val mode by vm.settings.collectAsStateWithLifecycle()
+    if (mode.mode != ConnectionMode.MASQUE && mode.mode != ConnectionMode.WARP) return
+    Text(stringResource(R.string.cf_way), style = MaterialTheme.typography.bodyLarge)
+    Spacer(Modifier.height(8.dp))
+    Choices(
+        listOf(ConnectionMode.MASQUE to stringResource(R.string.cf_masque), ConnectionMode.WARP to stringResource(R.string.cf_wireguard)),
+        now, { vm.setMode(it) },
+    )
+    if (now == ConnectionMode.WARP) {
+        Spacer(Modifier.height(6.dp))
+        Text(stringResource(R.string.cf_wireguard_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+    }
+    Spacer(Modifier.height(14.dp))
 }
 
 @Composable

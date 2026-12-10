@@ -50,6 +50,21 @@ object Config {
     // dnstt: the resolver used when the user sets none.
     const val DNSTT_RESOLVER = "udp://8.8.8.8:53"
 
+    // dnstt resolvers offered with one tap: public ones, then Iranian
+    // public resolvers, which answer when foreign DNS is blocked (they
+    // still have to reach the dnstt server's name server abroad).
+    data class Resolver(val address: String, val note: Int)
+
+    val DNSTT_RESOLVERS = listOf(
+        Resolver("udp://8.8.8.8:53", R.string.dnstt_r_google),
+        Resolver("udp://1.1.1.1:53", R.string.dnstt_r_cloudflare),
+        Resolver("udp://9.9.9.9:53", R.string.dnstt_r_quad9),
+        Resolver("https://dns.google/dns-query", R.string.dnstt_r_doh),
+        Resolver("tls://dns.google:853", R.string.dnstt_r_dot),
+        Resolver("udp://178.22.122.100:53", R.string.dnstt_r_shecan),
+        Resolver("udp://78.157.42.100:53", R.string.dnstt_r_electro),
+    )
+
     const val STATUS_INTERVAL_MS = 1_000L
     const val RECONNECT_MIN_MS = 3_000L
     const val RECONNECT_MAX_MS = 60_000L

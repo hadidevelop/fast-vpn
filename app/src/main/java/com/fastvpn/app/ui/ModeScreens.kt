@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.AppSettings
+import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.Config
 import com.fastvpn.app.R
 import com.fastvpn.app.SshTransport
@@ -108,6 +109,15 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
     val testing by vm.modesState.xrayTesting.collectAsStateWithLifecycle()
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.importXrayFile(it) } }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { vm.importXrayQr(it) } }
+    // A QR code read with the camera: the camera app takes a photo into the
+    // app's cache (QrCamera), which is read like a picked picture. The
+    // address survives the activity being recreated while the camera runs.
+    var shot by rememberSaveable { mutableStateOf("") }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok && shot.isNotEmpty()) vm.importXrayCamera(android.net.Uri.parse(shot)) else QrCamera.clear(context)
+        shot = ""
+    }
+    var query by rememberSaveable { mutableStateOf("") }
     // Once the saved configs are read (apart from the main thread).
     LaunchedEffect(s.xrayLoaded) {
         if (s.xrayLoaded && s.xrayConfigs.none { it.fromSub } && s.allSubs.isNotEmpty()) vm.refreshXraySubs()
@@ -128,7 +138,13 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
     // The list sorts itself as each figure comes in: working ones on top,
     // fastest first, then the ones not measured yet, failed ones last. The
     // sort is stable and the rows are keyed, so they glide into place.
-    val shown = remember(s.xrayConfigs, results) { s.xrayConfigs.sortedWith(xraySpeed(results)) }
+    val shown = remember(s.xrayConfigs, results, query) {
+        val q = query.trim()
+        val sorted = s.xrayConfigs.sortedWith(xraySpeed(results))
+        if (q.isEmpty()) sorted else sorted.filter { it.name.contains(q, true) || it.protocol.contains(q, true) }
+    }
+    // While a ping runs, one figure ("12/60") instead of a spinner per row.
+    val total = if (pinging && testing.isNotEmpty()) s.xrayConfigs.size else 0
     val measured = s.xrayConfigs.size - testing.size
     val appear = rememberAppearState()
     val subLabel = stringResource(R.string.xray_from_sub)
@@ -157,6 +173,20 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                         vm.importXrayText(text)
+                    })
+                    Row2(Ic.qr, stringResource(R.string.xray_qr_camera), stringResource(R.string.xray_qr_camera_hint), onClick = {
+                        val u = QrCamera.target(context)
+                        if (u == null) {
+                            vm.say(R.string.xray_no_camera)
+                        } else {
+                            shot = u.toString()
+                            try {
+                                camera.launch(u)
+                            } catch (e: android.content.ActivityNotFoundException) {
+                                shot = ""
+                                vm.say(R.string.xray_no_camera)
+                            }
+                        }
                     })
                     Row2(Ic.qr, stringResource(R.string.xray_qr), stringResource(R.string.xray_qr_hint), onClick = { image.launch("image/*") })
                     Row2(Ic.open, stringResource(R.string.xray_file), stringResource(R.string.xray_file_hint), onClick = { file.launch(arrayOf("*/*")) })
@@ -201,7 +231,27 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
                     }
                 }
 
+                SectionTitle(stringResource(R.string.xray_fragment_section))
+                Card {
+                    SwitchRow(Ic.shieldLock, stringResource(R.string.xray_fragment), stringResource(R.string.xray_fragment_hint), s.xrayFragment) {
+                        vm.setXrayFragment(it)
+                    }
+                    AnimatedVisibility(s.xrayFragment) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            FragmentChoice(s.fragmentB) { vm.setFragmentB(it) }
+                        }
+                    }
+                }
+
                 SectionTitle(stringResource(R.string.xray_configs, s.xrayConfigs.size))
+                if (s.xrayConfigs.size > 6) {
+                    OutlinedTextField(
+                        query, { query = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        placeholder = { Text(stringResource(R.string.search)) },
+                        leadingIcon = { Sym(Ic.search, size = 20.dp) },
+                        singleLine = true, shape = RoundedCornerShape(50),
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     if (pinging) {
                         OutlinedButton(onClick = { vm.cancelXrayPing() }, modifier = Modifier.weight(1f)) {
@@ -215,6 +265,19 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
                     OutlinedButton(onClick = { vm.dropFailedXray() }, enabled = !busy && !pinging && results.isNotEmpty()) { Text(stringResource(R.string.xray_drop_failed)) }
                 }
                 AnimatedVisibility(busy) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
+                AnimatedVisibility(total > 0) {
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LinearProgressIndicator(
+                            progress = { if (total > 0) measured.toFloat() / total else 0f },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            Format.number(measured.toLong()) + "/" + Format.number(total.toLong()),
+                            style = MaterialTheme.typography.labelMedium, color = LocalExtra.current.muted,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 ServerRow(
                     lead = { Sym(Ic.bolt, tint = Brand.Amber, size = 28.dp) },
@@ -237,7 +300,6 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
                     subtitle = listOf(c.protocol.uppercase(), if (c.fromSub) subLabel else "").filter { it.isNotEmpty() }.joinToString(" · "),
                     ping = r?.ping ?: 0,
                     selected = s.xrayPick == c.link,
-                    testing = pinging && c.link in testing,
                     onRemove = { vm.removeXrayConfig(c.link) },
                 ) { vm.pickXray(c.link) }
             }
@@ -316,11 +378,15 @@ fun TorScreen(vm: MainViewModel, onBack: () -> Unit) {
                     ),
                     s.torTransport, { vm.setTor(it, s.torBridges, s.torOverMasque) },
                 )
-                Spacer(Modifier.height(6.dp))
-                Choices(
-                    listOf(TorTransport.OBFS4 to "obfs4", TorTransport.MEEK to "meek"),
-                    s.torTransport, { vm.setTor(it, s.torBridges, s.torOverMasque) },
-                )
+                // obfs4 and meek are tried at the end of Auto; they are offered
+                // on their own only to whoever chose one before.
+                if (s.torTransport == TorTransport.OBFS4 || s.torTransport == TorTransport.MEEK) {
+                    Spacer(Modifier.height(6.dp))
+                    Choices(
+                        listOf(TorTransport.OBFS4 to "obfs4", TorTransport.MEEK to "meek"),
+                        s.torTransport, { vm.setTor(it, s.torBridges, s.torOverMasque) },
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 Muted(stringResource(R.string.tor_transport_hint))
             }
@@ -378,6 +444,12 @@ fun DnsttScreen(vm: MainViewModel, onBack: () -> Unit) {
                 LtrField(key, { key = it.trim() }, stringResource(R.string.dnstt_pubkey), "64 hex")
                 LtrField(resolver, { resolver = it.trim() }, stringResource(R.string.dnstt_resolver), Config.DNSTT_RESOLVER)
                 Muted(stringResource(R.string.dnstt_resolver_hint))
+                Spacer(Modifier.height(6.dp))
+                Text(stringResource(R.string.dnstt_presets), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(4.dp))
+                Config.DNSTT_RESOLVERS.forEach { r ->
+                    PickRow(r.address, stringResource(r.note), resolver == r.address) { resolver = r.address }
+                }
                 Spacer(Modifier.height(8.dp))
                 LtrField(user, { user = it }, stringResource(R.string.dnstt_socks_user))
                 LtrField(pass, { pass = it }, stringResource(R.string.dnstt_socks_pass), password = true)
@@ -473,4 +545,40 @@ private fun defaultPayload(t: SshTransport): String = when (t) {
     SshTransport.HTTP -> "CONNECT [host_port] HTTP/1.1[crlf]Host: [host][crlf][crlf]"
     SshTransport.WS -> "GET / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf]Sec-WebSocket-Key: [ws_key][crlf]Sec-WebSocket-Version: 13[crlf][crlf]"
     else -> ""
+}
+
+// Fragment lengths: A (Serverless-for-Iran "fragA", made for Irancell's
+// firewall) or B.
+@Composable
+internal fun FragmentChoice(b: Boolean, onB: (Boolean) -> Unit) {
+    Text(stringResource(R.string.fragment_variant), style = MaterialTheme.typography.bodyLarge)
+    Spacer(Modifier.height(8.dp))
+    Choices(listOf(false to stringResource(R.string.fragment_a), true to stringResource(R.string.fragment_b)), b, onB)
+    Spacer(Modifier.height(6.dp))
+    Muted(stringResource(R.string.fragment_variant_hint))
+}
+
+// Direct: no server. Every TLS connection goes straight to the site with
+// its ClientHello fragmented, names resolved over HTTPS.
+@Composable
+fun DirectScreen(vm: MainViewModel, onBack: () -> Unit) {
+    val s by vm.settings.collectAsStateWithLifecycle()
+    Page(stringResource(R.string.mode_direct), onBack) {
+        Muted(stringResource(R.string.direct_hint))
+        SectionTitle(stringResource(R.string.direct_settings))
+        Card {
+            Column(Modifier.padding(16.dp)) {
+                FragmentChoice(s.fragmentB) { vm.setFragmentB(it) }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Hint(Ic.info, stringResource(R.string.direct_limits))
+        Spacer(Modifier.height(12.dp))
+        if (s.mode != ConnectionMode.DIRECT) {
+            Button(onClick = { vm.setMode(ConnectionMode.DIRECT) }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.direct_use))
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
 }

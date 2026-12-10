@@ -58,6 +58,7 @@ import com.fastvpn.app.ui.DeviceEffects
 import com.fastvpn.app.ui.Effects
 import com.fastvpn.app.ui.FastTheme
 import com.fastvpn.app.ui.LocalEffects
+import com.fastvpn.app.ui.DirectScreen
 import com.fastvpn.app.ui.HomeScreen
 import com.fastvpn.app.ui.MainViewModel
 import com.fastvpn.app.ui.Motion
@@ -70,7 +71,7 @@ import com.fastvpn.app.ui.SignInScreen
 // Depth decides the slide direction between screens.
 private enum class Screen(val depth: Int) {
     ONBOARDING(0), HOME(1), SERVERS(2), SETTINGS(2), SIGN_IN(3), APPS(3), SHARE(3), ABOUT(3), BROWSER_SIGN_IN(4),
-    XRAY(3), TOR(3), PSIPHON(3), DNSTT(3), SSH(3)
+    XRAY(3), TOR(3), PSIPHON(3), DNSTT(3), SSH(3), DIRECT(3)
 }
 
 class MainActivity : ComponentActivity() {
@@ -152,6 +153,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
         ConnectionMode.PSIPHON -> Screen.PSIPHON
         ConnectionMode.DNSTT -> Screen.DNSTT
         ConnectionMode.SSH -> Screen.SSH
+        ConnectionMode.DIRECT -> Screen.DIRECT
         else -> null
     }
 
@@ -216,7 +218,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
                 signInFrom
             }
             Screen.APPS, Screen.SHARE, Screen.ABOUT -> Screen.SETTINGS
-            Screen.XRAY, Screen.TOR, Screen.PSIPHON, Screen.DNSTT, Screen.SSH -> modeFrom
+            Screen.XRAY, Screen.TOR, Screen.PSIPHON, Screen.DNSTT, Screen.SSH, Screen.DIRECT -> modeFrom
             else -> Screen.HOME
         }
     }
@@ -279,6 +281,13 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
                 },
                 onSettings = { screen = Screen.SETTINGS },
                 onSignIn = { openSignIn(Screen.HOME) },
+                onTryMode = { m ->
+                    vm.setMode(m)
+                    if (AppSettings.value.mode == m) {
+                        vm.clearError()
+                        connect()
+                    }
+                },
             )
 
             Screen.SERVERS -> ServersScreen(vm = vm, onBack = ::back, onSignIn = { openSignIn(Screen.SERVERS) })
@@ -304,6 +313,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
             Screen.PSIPHON -> PsiphonScreen(vm = vm, onBack = ::back)
             Screen.DNSTT -> DnsttScreen(vm = vm, onBack = ::back)
             Screen.SSH -> SshScreen(vm = vm, onBack = ::back)
+            Screen.DIRECT -> DirectScreen(vm = vm, onBack = ::back)
 
             Screen.APPS -> AppPickerScreen(vm = vm, onBack = ::back)
 

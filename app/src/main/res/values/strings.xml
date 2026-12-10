@@ -12,7 +12,6 @@
     <string name="status_blocked">اینترنت تا وصل شدن دوباره مسدود است</string>
     <string name="status_disconnecting">در حال قطع اتصال…</string>
     <string name="status_tap_to_connect">برای اتصال لمس کنید</string>
-    <string name="ms" translatable="false">%1$d ms</string>
     <string name="err_vpn_permission">اجازهٔ VPN داده نشد.</string>
     <string name="err_generic">خطای غیرمنتظره. دوباره امتحان کنید.</string>
     <string name="err_no_account">هنوز حساب فایرفاکسی اضافه نشده است. اول وارد حساب شوید.</string>
@@ -241,7 +240,7 @@
     <string name="masque_transport">پروتکل</string>
     <string name="masque_transport_auto">خودکار</string>
     <string name="masque_sni">نام SNI</string>
-    <string name="masque_sni_hint">نامی که در دست‌دادن TLS فرستاده می‌شود. اگر نامی مسدود شد، نام دیگری را امتحان کنید.</string>
+    <string name="masque_sni_hint">نامی که در دست‌دادن TLS فرستاده می‌شود. از آذر ۱۴۰۵ بعضی نام‌ها (مثل www.cloudflare.com) روی IPv4 بسته‌اند؛ chatgpt.com کار می‌کند. حالت خودکار چند نام سفید را خودش امتحان می‌کند.</string>
     <string name="masque_sni_default">پیش‌فرض</string>
     <string name="masque_sni_invalid">SNI باید نام یک میزبان باشد، مثل chatgpt.com</string>
     <string name="mode_xray" translatable="false">Xray</string>
@@ -298,7 +297,7 @@
     <string name="tor_bridges_fetched">%1$d پل تازه گرفته شد</string>
     <string name="tor_hint">تور ترافیک را از چند سرور داوطلب رد می‌کند؛ کند است ولی سخت مسدود می‌شود.</string>
     <string name="tor_transport">روش اتصال</string>
-    <string name="tor_transport_hint">خودکار: اول Snowflake، بعد WebTunnel.</string>
+    <string name="tor_transport_hint">خودکار: اول Snowflake، بعد WebTunnel، و در آخر obfs4 (اگر پل گرفته باشید) و meek.</string>
     <string name="tor_over_masque">تور از راه MASQUE</string>
     <string name="tor_over_masque_hint">اول به MASQUE وصل می‌شود و تور از درون آن می‌رود.</string>
     <string name="tor_bridges">پل‌ها</string>
@@ -463,4 +462,46 @@
     <string name="sharing_open_title">اشتراک بدون رمز؟</string>
     <string name="sharing_open_body">بدون نام کاربری و رمز، هر کسی که به همین وای‌فای یا هات‌اسپات وصل باشد می‌تواند از VPN شما استفاده کند و با آی‌پی شما در اینترنت کار کند. پیشنهاد ما یک نام کاربری و رمز تصادفی است.</string>
     <string name="sharing_open_ok">بدون رمز روشن شود</string>
+
+    <!-- 3.10.0 -->
+    <string name="net_wifi">وای‌فای</string>
+    <string name="net_this">این شبکه</string>
+    <string name="err_direct_failed">اتصال مستقیم برقرار نشد.</string>
+    <string name="mode_direct">مستقیم (بدون سرور)</string>
+    <string name="mode_direct_short">مستقیم</string>
+    <string name="mode_cloudflare">کلودفلر</string>
+    <string name="mode_group_recommended">پیشنهادی</string>
+    <string name="mode_group_yours">سرورهای شما</string>
+    <string name="mode_group_advanced">پیشرفته</string>
+    <string name="mode_own_server">سرور خودتان (SSH)</string>
+    <string name="mode_xray_configs">کانفیگ‌ها</string>
+    <string name="direct_card">یوتیوب و بسیاری از سایت‌ها، بدون سرور</string>
+    <string name="suggest_try">%1$s روی %2$s وصل نشد. %3$s را امتحان کنید؟</string>
+    <string name="suggest_button">امتحان %1$s</string>
+    <string name="xray_qr_camera">اسکن QR با دوربین</string>
+    <string name="xray_qr_camera_hint">از کد QR عکس بگیرید</string>
+    <string name="xray_no_camera">برنامه‌ی دوربینی پیدا نشد.</string>
+    <string name="xray_fragment_section">فرگمنت</string>
+    <string name="xray_fragment">فرگمنت TLS برای همه‌ی کانفیگ‌ها</string>
+    <string name="xray_fragment_hint">سلام TLS تکه‌تکه فرستاده می‌شود تا نام سایت (SNI) خوانده نشود. روی کانفیگ‌های TLS و CDN که خودشان فرگمنت ندارند. REALITY و Hysteria دست نمی‌خورند.</string>
+    <string name="fragment_variant">نوع فرگمنت</string>
+    <string name="fragment_a">A (ایرانسل)</string>
+    <string name="fragment_b">B</string>
+    <string name="fragment_variant_hint">اگر A کار نکرد B را امتحان کنید. مقدارها از Serverless-for-Iran هستند.</string>
+    <string name="direct_hint">بدون هیچ سروری: هر اتصال مستقیم به خود سایت می‌رود و سلام TLS آن تکه‌تکه فرستاده می‌شود تا فیلتر نام سایت را نخواند. نام‌ها از DNS روی HTTPS کلودفلر گرفته می‌شوند. سرعت همان سرعت اینترنت شماست و آی‌پی شما ایرانی می‌ماند.</string>
+    <string name="direct_settings">تنظیمات</string>
+    <string name="direct_limits">تلگرام، سایت‌های تحریمی و سایت‌هایی که آی‌پی‌شان بسته است با این روش باز نمی‌شوند. روی فایروال همراه اول با IPv4 معمولاً کار نمی‌کند؛ روی ایرانسل و با IPv6 بهتر است. اگر سایتی باز نشد، از روش دیگری استفاده کنید.</string>
+    <string name="direct_use">استفاده از این روش</string>
+    <string name="dnstt_presets">ریزالورهای آماده</string>
+    <string name="dnstt_r_google">گوگل</string>
+    <string name="dnstt_r_cloudflare">کلودفلر</string>
+    <string name="dnstt_r_quad9">Quad9</string>
+    <string name="dnstt_r_doh">گوگل، DNS روی HTTPS</string>
+    <string name="dnstt_r_dot">گوگل، DNS روی TLS</string>
+    <string name="dnstt_r_shecan">شکن (ایرانی)، وقتی DNS خارجی بسته است</string>
+    <string name="dnstt_r_electro">الکترو (ایرانی)، وقتی DNS خارجی بسته است</string>
+    <string name="cf_way">راه اتصال به کلودفلر</string>
+    <string name="cf_masque">MASQUE (پیشنهادی)</string>
+    <string name="cf_wireguard">WireGuard (پیشرفته)</string>
+    <string name="cf_wireguard_hint">WireGuard روی بیشتر اپراتورهای ایران بسته است. فقط اگر MASQUE وصل نشد امتحانش کنید.</string>
 </resources>

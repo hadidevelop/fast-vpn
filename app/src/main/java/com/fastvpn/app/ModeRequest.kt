@@ -8,14 +8,22 @@ object ModeRequest {
     // Configs the core tests at most; the user's own go first.
     private const val XRAY_SENT = 60
 
-    fun of(s: SettingsSnapshot): JSONObject {
+    // The fragment variant the core takes ("a" or "b").
+    fun variant(s: SettingsSnapshot): String = if (s.fragmentB) "b" else "a"
+
+    // network is NetOperator.key: Auto tries first what worked there last.
+    fun of(s: SettingsSnapshot, network: String = ""): JSONObject {
         val j = JSONObject()
         j.put(
             "tor",
             JSONObject().put("transport", s.torTransport.wire).put("bridges", s.torBridges).put("over_masque", s.torOverMasque),
         )
         val configs = (s.xrayConfigs.filter { !it.fromSub } + s.xrayConfigs.filter { it.fromSub }).take(XRAY_SENT)
-        j.put("xray", JSONObject().put("configs", JSONArray(configs.map { it.link })).put("pick", s.xrayPick))
+        val xray = JSONObject().put("configs", JSONArray(configs.map { it.link })).put("pick", s.xrayPick)
+        if (s.xrayFragment) xray.put("fragment", variant(s))
+        j.put("xray", xray)
+        j.put("direct", JSONObject().put("variant", variant(s)))
+        s.autoMemory[network]?.let { j.put("auto_first", it) }
         j.put("psiphon", JSONObject().put("region", s.psiphonRegion))
         if (s.dnsttConfigured) {
             j.put(

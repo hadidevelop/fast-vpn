@@ -17,6 +17,7 @@ import com.fastvpn.app.SubUrl
 import com.fastvpn.app.ChainOuter
 import com.fastvpn.app.XrayPingEvent
 import com.fastvpn.app.XrayResult
+import com.fastvpn.app.ModeRequest
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
@@ -27,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,8 +113,8 @@ fun MainViewModel.importXrayFile(uri: Uri) {
     }
 }
 
-// Reads a QR code from a picture the user picked.
-fun MainViewModel.importXrayQr(uri: Uri) {
+// Reads a QR code from a picture the user picked; done runs after.
+fun MainViewModel.importXrayQr(uri: Uri, done: () -> Unit = {}) {
     viewModelScope.launch {
         val text = withContext(Dispatchers.Default) {
             runCatching {
@@ -140,7 +142,39 @@ fun MainViewModel.importXrayQr(uri: Uri) {
                 MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(src)), mapOf(DecodeHintType.TRY_HARDER to true)).text
             }.getOrNull()
         }
+        withContext(Dispatchers.IO) { runCatching(done) }
         if (text.isNullOrBlank()) say(R.string.xray_no_qr) else importXrayText(text)
+    }
+}
+
+// Reads the QR code in the photo the camera app took, then deletes it.
+fun MainViewModel.importXrayCamera(uri: Uri) {
+    importXrayQr(uri) { QrCamera.clear(application) }
+}
+
+// TLS fragment for every config: the figures measured without it no
+// longer say how the configs will connect, so the list is measured again.
+fun MainViewModel.setXrayFragment(on: Boolean) {
+    AppSettings.setXrayFragment(on)
+    restartIf(ConnectionMode.XRAY)
+    remeasure()
+}
+
+fun MainViewModel.setFragmentB(b: Boolean) {
+    if (b == settings.value.fragmentB) return
+    AppSettings.setFragmentB(b)
+    restartIf(ConnectionMode.XRAY, ConnectionMode.DIRECT)
+    if (settings.value.xrayFragment) remeasure()
+}
+
+private fun MainViewModel.remeasure() {
+    if (settings.value.xrayConfigs.isEmpty()) return
+    cancelXrayPing()
+    modesState._results.value = emptyMap()
+    viewModelScope.launch {
+        // The cancelled ping clears its flag in its finally block.
+        modesState._xrayPinging.first { !it }
+        pingXray()
     }
 }
 
@@ -228,7 +262,8 @@ fun MainViewModel.pingXray() {
         var any = false
         try {
             EngineCore.ensureStarted(application)
-            EngineCore.xrayPingStream(links) { ev ->
+            val s = settings.value
+            EngineCore.xrayPingStream(links, if (s.xrayFragment) ModeRequest.variant(s) else "") { ev ->
                 when (ev) {
                     is XrayPingEvent.Start -> modesState._xrayTesting.value = links.toSet()
                     is XrayPingEvent.Config -> {
@@ -333,4 +368,21 @@ fun MainViewModel.saveSsh(s: SettingsSnapshot) {
     AppSettings.setSsh(s)
     say(R.string.saved)
     restartIf(ConnectionMode.SSH)
+}
+
+// The photo the camera app takes of a QR code: one file in cache/qr,
+// shared with the camera through the app's FileProvider.
+object QrCamera {
+    private fun file(context: android.content.Context) = java.io.File(java.io.File(context.cacheDir, "qr"), "shot.jpg")
+
+    fun target(context: android.content.Context): Uri? = runCatching {
+        val f = file(context)
+        f.parentFile?.mkdirs()
+        if (f.exists()) f.delete()
+        androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".qr", f)
+    }.getOrNull()
+
+    fun clear(context: android.content.Context) {
+        runCatching { file(context).delete() }
+    }
 }

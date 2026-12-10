@@ -802,7 +802,9 @@ object EngineCore {
     // config as it finishes, last {type: result, results}. Cancelling the
     // coroutine closes the connection, which stops the core's ping and its
     // Xrays. onEvent runs on the IO thread.
-    suspend fun xrayPingStream(links: List<String>, onEvent: (XrayPingEvent) -> Unit): List<XrayResult> =
+    // fragment ("a", "b" or "") measures the configs fragmented, as the
+    // "TLS fragment for every config" switch connects them.
+    suspend fun xrayPingStream(links: List<String>, fragment: String = "", onEvent: (XrayPingEvent) -> Unit): List<XrayResult> =
         withContext(Dispatchers.IO) {
             if (base.isEmpty()) throw EngineException("Engine core is not running")
             val c = URL("$base/api/mobile/xray/ping").openConnection(Proxy.NO_PROXY) as HttpURLConnection
@@ -821,6 +823,7 @@ object EngineCore {
                 c.setRequestProperty("Content-Type", "application/json")
                 c.doOutput = true
                 val body = JSONObject().put("configs", JSONArray(links)).put("stream", true)
+                if (fragment.isNotEmpty()) body.put("fragment", fragment)
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
                 val code = c.responseCode
                 if (code >= 400) {

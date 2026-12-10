@@ -231,7 +231,7 @@
     <string name="masque_transport">Protocol</string>
     <string name="masque_transport_auto">Auto</string>
     <string name="masque_sni">SNI name</string>
-    <string name="masque_sni_hint">The name sent in the TLS handshake. If one name is blocked, try another.</string>
+    <string name="masque_sni_hint">The name sent in the TLS handshake. Since December 2026 some names (such as www.cloudflare.com) are blocked over IPv4; chatgpt.com works. Auto tries a few whitelisted names by itself.</string>
     <string name="masque_sni_default">Default</string>
     <string name="masque_sni_invalid">The SNI must be a host name, like chatgpt.com</string>
     <string name="mode_psiphon">Psiphon</string>
@@ -285,7 +285,7 @@
     <string name="tor_bridges_fetched">%1$d new bridges</string>
     <string name="tor_hint">Tor sends traffic through several volunteer servers; slow, but hard to block.</string>
     <string name="tor_transport">How to connect</string>
-    <string name="tor_transport_hint">Auto: Snowflake first, then WebTunnel.</string>
+    <string name="tor_transport_hint">Auto: Snowflake first, then WebTunnel, and last obfs4 (if you fetched bridges) and meek.</string>
     <string name="tor_over_masque">Tor through MASQUE</string>
     <string name="tor_over_masque_hint">Connects MASQUE first and runs Tor inside it.</string>
     <string name="tor_bridges">Bridges</string>
@@ -450,4 +450,46 @@
     <string name="sharing_open_title">Share without a password?</string>
     <string name="sharing_open_body">Without a username and password, anyone on the same Wi-Fi or hotspot can use your VPN and go online with your address. A random username and password is recommended.</string>
     <string name="sharing_open_ok">Turn on without a password</string>
+
+    <!-- 3.10.0 -->
+    <string name="net_wifi">Wi-Fi</string>
+    <string name="net_this">this network</string>
+    <string name="err_direct_failed">Direct did not connect.</string>
+    <string name="mode_direct">Direct (no server)</string>
+    <string name="mode_direct_short">Direct</string>
+    <string name="mode_cloudflare">Cloudflare</string>
+    <string name="mode_group_recommended">Recommended</string>
+    <string name="mode_group_yours">Your servers</string>
+    <string name="mode_group_advanced">Advanced</string>
+    <string name="mode_own_server">Your own server (SSH)</string>
+    <string name="mode_xray_configs">Configs</string>
+    <string name="direct_card">YouTube and many sites, no server</string>
+    <string name="suggest_try">%1$s didn\'t connect on %2$s. Try %3$s?</string>
+    <string name="suggest_button">Try %1$s</string>
+    <string name="xray_qr_camera">Scan a QR code with the camera</string>
+    <string name="xray_qr_camera_hint">Take a photo of the code</string>
+    <string name="xray_no_camera">No camera app found.</string>
+    <string name="xray_fragment_section">Fragment</string>
+    <string name="xray_fragment">TLS fragment for every config</string>
+    <string name="xray_fragment_hint">The TLS hello goes out in small pieces so the filter cannot read the site name (SNI). For TLS and CDN configs that set no fragment of their own; REALITY and Hysteria are left alone.</string>
+    <string name="fragment_variant">Fragment variant</string>
+    <string name="fragment_a">A (Irancell)</string>
+    <string name="fragment_b">B</string>
+    <string name="fragment_variant_hint">If A does not work, try B. The values come from Serverless-for-Iran.</string>
+    <string name="direct_hint">No server at all: each connection goes straight to the site, its TLS hello sent in small pieces so the filter cannot read the site name. Names come from Cloudflare\'s DNS over HTTPS. The speed is your own connection\'s, and your address stays Iranian.</string>
+    <string name="direct_settings">Settings</string>
+    <string name="direct_limits">Telegram, sanctioned sites and sites whose addresses are blocked do not open this way. It usually fails on MCI\'s firewall over IPv4; it does better on Irancell and over IPv6. If a site does not open, use another way.</string>
+    <string name="direct_use">Use this way</string>
+    <string name="dnstt_presets">Ready resolvers</string>
+    <string name="dnstt_r_google">Google</string>
+    <string name="dnstt_r_cloudflare">Cloudflare</string>
+    <string name="dnstt_r_quad9">Quad9</string>
+    <string name="dnstt_r_doh">Google, DNS over HTTPS</string>
+    <string name="dnstt_r_dot">Google, DNS over TLS</string>
+    <string name="dnstt_r_shecan">Shecan (Iranian), when foreign DNS is blocked</string>
+    <string name="dnstt_r_electro">Electro (Iranian), when foreign DNS is blocked</string>
+    <string name="cf_way">How to reach Cloudflare</string>
+    <string name="cf_masque">MASQUE (recommended)</string>
+    <string name="cf_wireguard">WireGuard (advanced)</string>
+    <string name="cf_wireguard_hint">WireGuard is blocked on most Iranian networks. Try it only if MASQUE does not connect.</string>
 </resources>

@@ -85,6 +85,9 @@ class FastVpnService : VpnService() {
     @Volatile
     private var stopping = false
 
+    // The network the session connected on (NetOperator.key).
+    private var network = ""
+
     // Set by ACTION_RESTART: the next session establishes a fresh TUN.
     @Volatile
     private var rebuildTun = false
@@ -131,6 +134,9 @@ class FastVpnService : VpnService() {
                     // instead of reusing the one the kill switch keeps, whose
                     // MTU, DNS, routes and app list are the old ones.
                     rebuildTun = true
+                    // Home shows Connecting at once, with the new mode, until
+                    // the new session is up.
+                    VpnState.restarting(AppSettings.value.mode)
                     job = scope.launch {
                         running.cancelAndJoin()
                         runCatching { EngineCore.stopVpn() }
@@ -240,7 +246,8 @@ class FastVpnService : VpnService() {
                 EngineCore.command("on")
             }
             ConnectionMode.WARP, ConnectionMode.MASQUE, ConnectionMode.AUTO,
-            ConnectionMode.XRAY, ConnectionMode.PSIPHON, ConnectionMode.TOR, ConnectionMode.DNSTT, ConnectionMode.SSH -> {
+            ConnectionMode.XRAY, ConnectionMode.PSIPHON, ConnectionMode.TOR, ConnectionMode.DNSTT, ConnectionMode.SSH,
+            ConnectionMode.DIRECT -> {
                 if (mode == ConnectionMode.DNSTT && !s.dnsttConfigured) return Ended(R.string.err_dnstt_not_set, retry = false)
                 if (mode == ConnectionMode.SSH && !s.sshConfigured) return Ended(R.string.err_ssh_not_set, retry = false)
                 if (mode == ConnectionMode.WARP || mode == ConnectionMode.AUTO) runCatching { EngineCore.warpEndpoint(s.warpEndpoint) }
@@ -272,7 +279,8 @@ class FastVpnService : VpnService() {
         val masque = MasqueOptions(s.masqueSni, s.masqueTransport.wire)
         // The Xray configs are read apart from the main thread at start.
         AppSettings.awaitConfigs()
-        EngineCore.sendTun(this, pfd, mode.wire, mtu, masque, firefoxReady, ModeRequest.of(AppSettings.value))?.let { err ->
+        network = NetOperator.key(this)
+        EngineCore.sendTun(this, pfd, mode.wire, mtu, masque, firefoxReady, ModeRequest.of(AppSettings.value, network))?.let { err ->
             val res = when (mode) {
                 ConnectionMode.WARP -> R.string.err_warp_failed
                 ConnectionMode.MASQUE -> R.string.err_masque_failed
@@ -283,7 +291,9 @@ class FastVpnService : VpnService() {
                 ConnectionMode.TOR -> R.string.err_tor_failed
                 ConnectionMode.DNSTT -> R.string.err_dnstt_failed
                 ConnectionMode.SSH -> R.string.err_ssh_failed
+                ConnectionMode.DIRECT -> R.string.err_direct_failed
             }
+            VpnState.failedOn(mode, network)
             return Ended(res, err)
         }
         return monitor()
@@ -331,6 +341,14 @@ class FastVpnService : VpnService() {
             when (st.state) {
                 "connected" -> {
                     if (sessionStart == 0L) sessionStart = SystemClock.elapsedRealtime()
+                    // Auto: what worked is tried first next time on this network.
+                    if (st.auto && st.step.isNotEmpty()) AppSettings.rememberAuto(network, st.step)
+                    // Another location or server was chosen: Connecting until
+                    // the move is done (VpnState.switching).
+                    if (VpnState.isSwitching()) {
+                        if (VpnState.state.value.status != Status.CONNECTING) VpnState.holdConnecting()
+                        continue
+                    }
                     val cur = VpnState.state.value
                     if (!named || tick % 15 == 0 || cur.status != Status.CONNECTED) {
                         // A failed read keeps the name already shown.
@@ -432,7 +450,7 @@ class FastVpnService : VpnService() {
         }
         val stream = mapOf(
             "xray" to R.string.mode_xray, "psiphon" to R.string.mode_psiphon, "tor" to R.string.mode_tor,
-            "dnstt" to R.string.mode_dnstt, "ssh" to R.string.mode_ssh,
+            "dnstt" to R.string.mode_dnstt, "ssh" to R.string.mode_ssh, "direct" to R.string.mode_direct,
         )[mode]
         if (stream != null) {
             // The status just read names it: no second question.

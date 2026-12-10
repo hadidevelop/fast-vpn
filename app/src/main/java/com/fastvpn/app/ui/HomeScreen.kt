@@ -92,6 +92,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.ExitCache
+import com.fastvpn.app.NetOperator
+import com.fastvpn.app.Suggest
 import com.fastvpn.app.R
 import com.fastvpn.app.Status
 import com.fastvpn.app.UiState
@@ -104,6 +106,8 @@ fun HomeScreen(
     onServers: () -> Unit,
     onSettings: () -> Unit,
     onSignIn: () -> Unit,
+    // After a failure: switch to the offered mode and connect.
+    onTryMode: (ConnectionMode) -> Unit = {},
 ) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -140,18 +144,27 @@ fun HomeScreen(
         ButtonPhase.ERROR -> Brand.Coral
     }
 
-    // Every way to connect, in one list; one missing from this build is left out.
-    val modes = listOfNotNull(
+    // Every way to connect, in three groups; one missing from this build is
+    // left out. WARP over WireGuard and MASQUE are one entry, Cloudflare
+    // (MASQUE by default; WireGuard is chosen inside it). SSH is for
+    // people with their own server.
+    val cloudflare = stringResource(R.string.mode_cloudflare)
+    val recommended = listOfNotNull(
         ConnectionMode.AUTO to stringResource(R.string.mode_auto),
-        ConnectionMode.MASQUE to stringResource(R.string.mode_masque),
-        ConnectionMode.WARP to stringResource(R.string.mode_warp_short),
+        ConnectionMode.MASQUE to cloudflare,
         ConnectionMode.FIREFOX to stringResource(R.string.mode_firefox_short),
-        (ConnectionMode.XRAY to stringResource(R.string.mode_xray)).takeIf { avail.xray },
+        (ConnectionMode.DIRECT to stringResource(R.string.mode_direct_short)).takeIf { avail.xray },
+    )
+    val yours = listOfNotNull(
+        (ConnectionMode.XRAY to stringResource(R.string.mode_xray_configs)).takeIf { avail.xray },
+        ConnectionMode.SSH to stringResource(R.string.mode_own_server),
+        ConnectionMode.DNSTT to stringResource(R.string.mode_dnstt_short),
+    )
+    val advanced = listOfNotNull(
         (ConnectionMode.PSIPHON to stringResource(R.string.mode_psiphon)).takeIf { avail.psiphon },
         (ConnectionMode.TOR to stringResource(R.string.mode_tor)).takeIf { avail.tor },
-        ConnectionMode.DNSTT to stringResource(R.string.mode_dnstt_short),
-        ConnectionMode.SSH to stringResource(R.string.mode_ssh),
     )
+    val modes = recommended + yours + advanced + (ConnectionMode.WARP to "$cloudflare · WireGuard")
     // A chain shows its outer hop beside the mode: "Xray ⟵ MASQUE".
     val modeName = modes.firstOrNull { it.first == settings.mode }?.second.orEmpty() +
         (settings.activeChain?.let { " ⟵ " + chainOuterName(it) } ?: "")
@@ -179,6 +192,7 @@ fun HomeScreen(
         settings.mode == ConnectionMode.DNSTT -> "warp" to settings.dnsttDomain.ifEmpty { stringResource(R.string.not_set_up) }
         settings.mode == ConnectionMode.SSH -> "warp" to settings.sshHost.ifEmpty { stringResource(R.string.not_set_up) }
         settings.mode == ConnectionMode.MASQUE -> "warp" to stringResource(R.string.mode_masque) + " · " + settings.masqueSni
+        settings.mode == ConnectionMode.DIRECT -> "warp" to stringResource(R.string.direct_card)
         !firefox -> "warp" to (settings.warpEndpoint.ifEmpty { stringResource(R.string.warp_fastest) })
         settings.mozFastest -> "" to stringResource(if (finding) R.string.status_finding_fastest else R.string.moz_fastest_choice)
         settings.mozLocation.isEmpty() -> "" to stringResource(R.string.moz_recommended)
@@ -285,6 +299,33 @@ fun HomeScreen(
                         Spacer(Modifier.height(gap))
                     }
                 }
+                // "MASQUE didn't connect on Irancell. Try Xray?"
+                val next = if (vpn.status == Status.DISCONNECTED && vpn.errorRes != 0) {
+                    Suggest.next(
+                        vpn.failedMode, vpn.failedModes, settings,
+                        Suggest.Can(avail.xray, avail.psiphon, avail.tor, accounts.any { it.enabled }),
+                    )
+                } else {
+                    null
+                }
+                AnimatedVisibility(next != null, enter = expandVertically(spring()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    val failed = vpn.failedMode
+                    if (next != null && failed != null) {
+                        Column {
+                            TryNext(
+                                stringResource(
+                                    R.string.suggest_try,
+                                    modes.firstOrNull { it.first == failed }?.second.orEmpty(),
+                                    NetOperator.name(context, vpn.failedNet),
+                                    modes.firstOrNull { it.first == next }?.second.orEmpty(),
+                                ),
+                                stringResource(R.string.suggest_button, modes.firstOrNull { it.first == next }?.second.orEmpty()),
+                                compact,
+                            ) { onTryMode(next) }
+                            Spacer(Modifier.height(gap))
+                        }
+                    }
+                }
                 if (showSignIn) {
                     SignInCard(coreError, compact, onSignIn)
                     Spacer(Modifier.height(gap))
@@ -342,9 +383,25 @@ fun HomeScreen(
         }
 
         GlassSheet(visible = modesOpen, title = stringResource(R.string.mode_title), onDismiss = { modesOpen = false }) {
-            GlassTiles(options = modes, selected = settings.mode) {
-                vm.setMode(it)
+            // WireGuard is Cloudflare's other way in: its tile stays lit.
+            val lit = if (settings.mode == ConnectionMode.WARP) ConnectionMode.MASQUE else settings.mode
+            val pick: (ConnectionMode) -> Unit = {
+                if (!(it == ConnectionMode.MASQUE && settings.mode == ConnectionMode.WARP)) vm.setMode(it)
                 modesOpen = false
+            }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                listOf(
+                    R.string.mode_group_recommended to recommended,
+                    R.string.mode_group_yours to yours,
+                    R.string.mode_group_advanced to advanced,
+                ).filter { it.second.isNotEmpty() }.forEachIndexed { i, (title, group) ->
+                    if (i > 0) Spacer(Modifier.height(14.dp))
+                    Text(
+                        stringResource(title), style = MaterialTheme.typography.labelLarge, color = LocalExtra.current.muted,
+                        modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
+                    )
+                    GlassTiles(options = group, selected = lit, columns = if (group.size == 4) 2 else 3, onSelect = pick)
+                }
             }
         }
     }
@@ -661,7 +718,7 @@ private fun Stats(state: State<UiState>, compact: Boolean) {
         )
         Stat(
             Ic.signal, stringResource(R.string.ping),
-            if (vpn.pingMs > 0) stringResource(R.string.ms, vpn.pingMs.toInt()) else "-", "",
+            if (vpn.pingMs > 0) Format.ping(vpn.pingMs) else "-", "",
             pingTint, compact, mod,
         )
     }
@@ -712,6 +769,22 @@ private fun SignInCard(coreError: String, compact: Boolean, onSignIn: () -> Unit
     }
 }
 
+// The next method to try after a failure, with its button.
+@Composable
+private fun TryNext(text: String, button: String, compact: Boolean, onTry: () -> Unit) {
+    val dark = LocalExtra.current.dark
+    Row(
+        Modifier.fillMaxWidth().glass(RoundedCornerShape(20.dp), dark).padding(horizontal = 14.dp, vertical = if (compact) 8.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Sym(Ic.bolt, tint = Brand.Amber, size = 20.dp)
+        Spacer(Modifier.width(10.dp))
+        FitText(text, style = MaterialTheme.typography.bodySmall, maxLines = 3, minSize = 9.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        androidx.compose.material3.FilledTonalButton(onClick = onTry) { Text(button, maxLines = 1) }
+    }
+}
+
 @Composable
 fun PingText(ping: Long) {
     val color = when {
@@ -722,7 +795,7 @@ fun PingText(ping: Long) {
     }
     Text(
         when {
-            ping > 0 -> stringResource(R.string.ms, ping.toInt())
+            ping > 0 -> Format.ping(ping)
             ping < 0 -> stringResource(R.string.ping_failed)
             else -> ""
         },

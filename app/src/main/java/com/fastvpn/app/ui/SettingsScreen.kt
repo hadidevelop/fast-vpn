@@ -192,7 +192,8 @@ fun SettingsScreen(
             if (avail.psiphon) NavRow(Ic.globe, stringResource(R.string.mode_psiphon), stringResource(R.string.psiphon_region)) { onMode(ConnectionMode.PSIPHON) }
             if (avail.tor) NavRow(Ic.lock, stringResource(R.string.mode_tor), stringResource(R.string.tor_bridges)) { onMode(ConnectionMode.TOR) }
             NavRow(Ic.signal, stringResource(R.string.mode_dnstt), if (s.dnsttConfigured) s.dnsttDomain else stringResource(R.string.not_set_up)) { onMode(ConnectionMode.DNSTT) }
-            NavRow(Ic.key, stringResource(R.string.mode_ssh), if (s.sshConfigured) s.sshHost else stringResource(R.string.not_set_up)) { onMode(ConnectionMode.SSH) }
+            NavRow(Ic.key, stringResource(R.string.mode_own_server), if (s.sshConfigured) s.sshHost else stringResource(R.string.not_set_up)) { onMode(ConnectionMode.SSH) }
+            if (avail.xray) NavRow(Ic.bolt, stringResource(R.string.mode_direct), stringResource(R.string.direct_card)) { onMode(ConnectionMode.DIRECT) }
         }
 
         // Mode chains: one mode carried through another. Firefox mode is in

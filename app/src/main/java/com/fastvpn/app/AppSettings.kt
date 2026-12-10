@@ -12,14 +12,17 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
 enum class ConnectionMode {
-    FIREFOX, WARP, MASQUE, AUTO, XRAY, PSIPHON, TOR, DNSTT, SSH;
+    FIREFOX, WARP, MASQUE, AUTO, XRAY, PSIPHON, TOR, DNSTT, SSH,
+
+    // No server: TLS fragmented straight to the sites (core ModeDirect).
+    DIRECT;
 
     // Carried over a WARP or MASQUE tunnel (Auto mostly is).
     val tunnel: Boolean get() = this == WARP || this == MASQUE || this == AUTO
 
     // Carried as TCP streams to names (Tor, Xray, Psiphon, dnstt, SSH); the
     // core answers DNS itself, as in Firefox mode.
-    val stream: Boolean get() = this == XRAY || this == PSIPHON || this == TOR || this == DNSTT || this == SSH
+    val stream: Boolean get() = this == XRAY || this == PSIPHON || this == TOR || this == DNSTT || this == SSH || this == DIRECT
 
     val wire: String get() = name.lowercase()
 }
@@ -110,6 +113,12 @@ data class SettingsSnapshot(
     val chainOn: Boolean = false,
     val chainInner: ConnectionMode = ConnectionMode.XRAY,
     val chainOuter: ChainOuter = ChainOuter.MASQUE,
+    // TLS fragment for every Xray config that sets none of its own.
+    val xrayFragment: Boolean = false,
+    // The fragment lengths: A (Irancell's firewall) or B; Direct uses it too.
+    val fragmentB: Boolean = false,
+    // What Auto connected with last, per network (NetOperator.key).
+    val autoMemory: Map<String, String> = emptyMap(),
 ) {
     // The chain in use for the chosen mode, or null.
     val activeChain: ChainOuter?
@@ -221,7 +230,18 @@ object AppSettings {
         chainOn = prefs.getBoolean("chain_on", false),
         chainInner = enumOf("chain_inner", ConnectionMode.XRAY).takeIf { it in ChainRules.inners } ?: ConnectionMode.XRAY,
         chainOuter = enumOf("chain_outer", ChainOuter.MASQUE),
+        xrayFragment = prefs.getBoolean("xray_fragment", false),
+        fragmentB = prefs.getBoolean("fragment_b", false),
+        autoMemory = readMemory(prefs.getString("auto_memory", null)),
     )
+
+    private fun readMemory(text: String?): Map<String, String> {
+        if (text.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val o = JSONObject(text)
+            o.keys().asSequence().associateWith { o.getString(it) }
+        }.getOrDefault(emptyMap())
+    }
 
     // Before 3.9 the free lists were in the user's subscriptions, on by
     // default. They are now public subscriptions of their own: whoever had
@@ -317,6 +337,21 @@ object AppSettings {
         putBoolean("chain_on", on && ChainRules.ok(inner, outer))
         putString("chain_inner", inner.name)
         putString("chain_outer", outer.name)
+    }
+
+    fun setXrayFragment(on: Boolean) = edit { putBoolean("xray_fragment", on) }
+    fun setFragmentB(on: Boolean) = edit { putBoolean("fragment_b", on) }
+
+    // Remembers the Auto step that connected on this network; at most 16
+    // networks, the newest kept.
+    fun rememberAuto(network: String, step: String) {
+        if (network.isEmpty() || step.isEmpty() || value.autoMemory[network] == step) return
+        val next = LinkedHashMap(value.autoMemory).apply {
+            remove(network)
+            put(network, step)
+        }
+        while (next.size > 16) next.remove(next.keys.first())
+        edit { putString("auto_memory", JSONObject(next as Map<*, *>).toString()) }
     }
 
     fun setPsiphonRegion(region: String) = edit { putString("psiphon_region", region) }

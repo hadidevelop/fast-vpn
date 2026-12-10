@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface SignInUi {
     data object Idle : SignInUi
@@ -543,13 +544,22 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun applyLocation(code: String, name: String) {
         AppSettings.setMozLocation(code, name)
+        // Connected in Firefox mode: Home shows Connecting until a request
+        // has gone out through the new location.
+        val live = vpn.value.status == Status.CONNECTED && vpn.value.mode == ConnectionMode.FIREFOX
+        if (live) VpnState.switching()
         viewModelScope.launch {
             try {
                 EngineCore.ensureStarted(app)
                 EngineCore.setLocation(code)
+                if (live) withTimeoutOrNull(SWITCH_CHECK_MS) { runCatching { EngineCore.exit() } }
                 VpnState.exitChanged()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 sayError(e)
+            } finally {
+                VpnState.switchDone()
             }
         }
     }
@@ -882,6 +892,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val UI_HOLDER = "ui"
+
+        // How long a location move waits for a request through the new one.
+        private const val SWITCH_CHECK_MS = 20_000L
         private const val STATUS_POLL_MS = 2_000L
         private const val EXIT_SETTLE_MS = 700L
         private const val DIRECT_SETTLE_MS = 300L
