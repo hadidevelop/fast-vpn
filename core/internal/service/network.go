@@ -70,7 +70,14 @@ func configureDNS(cfg config.DNS) error {
 // network.warp_always as configureAPIRelay last applied them.
 var lastWarpOnly, lastWarpAlways atomic.Bool
 
+// apiRelayMu serializes configureAPIRelay: it is called from the daemon's
+// configuration and from WARP's own goroutines (idleWarp, resetWarp), and
+// both read and replace apiRelayTransport and the proxy's dialers.
+var apiRelayMu sync.Mutex
+
 func configureAPIRelay(n config.Network) error {
+	apiRelayMu.Lock()
+	defer apiRelayMu.Unlock()
 	hellosplit.Set(n.HelloSplit)
 	if err := proxy.SetEdge(n.Edge); err != nil {
 		return fmt.Errorf("network.edge: %w", err)
