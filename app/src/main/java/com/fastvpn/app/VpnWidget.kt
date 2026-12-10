@@ -8,8 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
-import android.text.TextUtils
-import android.view.View
 import android.widget.RemoteViews
 import com.fastvpn.app.ui.Countries
 import java.util.Locale
@@ -77,8 +75,8 @@ class VpnWidget : AppWidgetProvider() {
             val st = VpnState.state.value
             val s = AppSettings.value
             val v = RemoteViews(app.packageName, R.layout.widget_vpn)
-            val rtl = TextUtils.getLayoutDirectionFromLocale(res.resources.configuration.locales[0] ?: Locale.getDefault()) == View.LAYOUT_DIRECTION_RTL
-            v.setInt(R.id.widget_root, "setLayoutDirection", if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR)
+            // Mirrored by the launcher's own language (RemoteViews has no
+            // public way to set the direction).
 
             val connected = st.status == Status.CONNECTED
             v.setTextViewText(R.id.widget_status, res.getString(statusText(st.status)))
