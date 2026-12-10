@@ -97,6 +97,7 @@ func registerAPI() {
 		service.WriteJSON(w, http.StatusOK, iproutes.IranSplit())
 	})
 	registerModesAPI()
+	registerCFScanAPI()
 }
 
 type statusReply struct {
