@@ -276,7 +276,7 @@
     <string name="xray_none_working">هیچ کانفیگی ترافیک را رد نکرد.</string>
     <string name="xray_add">افزودن کانفیگ</string>
     <string name="xray_paste">چسباندن از کلیپ‌بورد</string>
-    <string name="xray_paste_hint">لینک‌های vless، vmess، trojan، ss یا JSON</string>
+    <string name="xray_paste_hint">لینک‌های vless، vmess، trojan، ss، hy2 (هیستریا ۲) یا JSON</string>
     <string name="xray_qr">خواندن QR از تصویر</string>
     <string name="xray_qr_hint">تصویر یا اسکرین‌شات کد QR را انتخاب کنید</string>
     <string name="xray_file">باز کردن فایل</string>

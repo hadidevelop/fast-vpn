@@ -24,8 +24,8 @@ func TestParseLinks(t *testing.T) {
 			t.Fatalf("%s: incomplete %+v", l, c)
 		}
 	}
-	if _, err := Parse("hysteria2://x@h:1"); err == nil {
-		t.Fatal("hysteria2 should be refused")
+	if _, err := Parse("tuic://x@h:1"); err == nil {
+		t.Fatal("tuic should be refused")
 	}
 	list := base64.StdEncoding.EncodeToString([]byte(links[0] + "\n" + links[2] + "\nbad\n"))
 	cs, skipped := ParseList(list)
@@ -53,5 +53,56 @@ func TestRefuseLocalServers(t *testing.T) {
 	}
 	if _, err := Parse("trojan://pass@1.2.3.4:443#ok"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHysteria2Link(t *testing.T) {
+	c, err := Parse("hy2://p%40ss@example.com:443,8443-8450/?sni=s.example.com&obfs=salamander&obfs-password=secretpw&insecure=1#Hy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Protocol != "hysteria" || c.Address != "example.com" || c.Port != 443 || c.Name != "Hy" {
+		t.Fatalf("%+v", c)
+	}
+	st := c.Outbound["streamSettings"].(map[string]any)
+	if st["network"] != "hysteria" || st["hysteriaSettings"].(map[string]any)["auth"] != "p@ss" {
+		t.Fatalf("stream %+v", st)
+	}
+	if _, ok := st["tlsSettings"].(map[string]any)["allowInsecure"]; ok {
+		t.Fatal("allowInsecure must never be sent (Xray 26 refuses it)")
+	}
+	if st["finalmask"] == nil {
+		t.Fatal("salamander missing")
+	}
+	if _, err := Parse("hysteria2://x@example.com:443?obfs=salamander#n"); err == nil {
+		t.Fatal("salamander without a password accepted")
+	}
+	if _, err := Parse("hysteria2://x@127.0.0.1:443#n"); err == nil {
+		t.Fatal("local server accepted")
+	}
+}
+
+func TestInsecureLinkRunsCheckedAndFragment(t *testing.T) {
+	c, err := Parse("vless://0b1f8a5e-1111-2222-3333-444455556666@example.com:443?security=tls&type=ws&allowInsecure=1&pcs=AB12&fragment=tlshello,100-200,10-20#I")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := c.Outbound["streamSettings"].(map[string]any)
+	tls := st["tlsSettings"].(map[string]any)
+	if _, ok := tls["allowInsecure"]; ok || tls["pinnedPeerCertSha256"] != "AB12" {
+		t.Fatalf("tls %+v", tls)
+	}
+	if st["finalmask"] == nil {
+		t.Fatal("fragment missing")
+	}
+	for _, bad := range []string{"tlshello,0-10,1", "x,1-2,3", "1-3,100-200"} {
+		if fragmentMask(bad) != nil {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+	o := map[string]any{"streamSettings": map[string]any{"tlsSettings": map[string]any{"allowInsecure": true}}}
+	sanitize(o)
+	if _, ok := o["streamSettings"].(map[string]any)["tlsSettings"].(map[string]any)["allowInsecure"]; ok {
+		t.Fatal("sanitize kept allowInsecure")
 	}
 }

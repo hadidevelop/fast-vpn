@@ -263,7 +263,7 @@
     <string name="xray_none_working">No config carried traffic.</string>
     <string name="xray_add">Add configs</string>
     <string name="xray_paste">Paste from clipboard</string>
-    <string name="xray_paste_hint">vless, vmess, trojan, ss links or JSON</string>
+    <string name="xray_paste_hint">vless, vmess, trojan, ss, hy2 (Hysteria 2) links or JSON</string>
     <string name="xray_qr">Read a QR code from a picture</string>
     <string name="xray_qr_hint">Pick a photo or screenshot of the QR code</string>
     <string name="xray_file">Open a file</string>

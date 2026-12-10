@@ -116,7 +116,7 @@ func parseJSON(text string) ([]Config, error) {
 func FromOutbound(m map[string]any) (Config, error) {
 	p, _ := m["protocol"].(string)
 	switch p {
-	case "vless", "vmess", "trojan", "shadowsocks", "socks", "http":
+	case "vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria":
 	default:
 		return Config{}, fmt.Errorf("outbound protocol %q is not supported", p)
 	}
@@ -199,6 +199,8 @@ func parse(link string) (Config, error) {
 		return parseVmess(link)
 	case "ss":
 		return parseSS(link)
+	case "hy2", "hysteria2":
+		return parseHysteria2(link)
 	}
 	return Config{}, fmt.Errorf("%s links are not supported", scheme)
 }
@@ -231,7 +233,12 @@ func linkName(frag, host string, port int) string {
 type params struct {
 	network, security, sni, fp, alpn, host, path, service, mode, headerType string
 	pbk, sid, spx, flow                                                     string
-	insecure                                                                bool
+	// pcs and vcn are Xray's own share-link fields for a server whose
+	// certificate is not publicly trusted (pinnedPeerCertSha256 and
+	// verifyPeerCertByName); fragment is the "packets,length,delay" a
+	// link may ask the TLS ClientHello to be split with.
+	pcs, vcn, fragment string
+	insecure           bool
 }
 
 func fromQuery(q url.Values) params {
@@ -241,6 +248,7 @@ func fromQuery(q url.Values) params {
 		path: q.Get("path"), service: q.Get("serviceName"), mode: q.Get("mode"),
 		headerType: q.Get("headerType"), pbk: q.Get("pbk"), sid: q.Get("sid"),
 		spx: q.Get("spx"), flow: q.Get("flow"),
+		pcs: q.Get("pcs"), vcn: q.Get("vcn"), fragment: q.Get("fragment"),
 		insecure: q.Get("allowInsecure") == "1" || q.Get("insecure") == "1",
 	}
 	if p.sni == "" {
@@ -299,7 +307,17 @@ func stream(p params, address string) (map[string]any, error) {
 	switch p.security {
 	case "", "none":
 	case "tls":
-		t := map[string]any{"serverName": p.sni, "allowInsecure": p.insecure}
+		// Never "allowInsecure": Xray 26 removed it and refuses to start
+		// with it set (so every allowInsecure=1 link failed, and took the
+		// other configs tested with it down until it was split off). The
+		// certificate is checked; a link that pins it says so with pcs/vcn.
+		t := map[string]any{"serverName": p.sni}
+		if p.pcs != "" {
+			t["pinnedPeerCertSha256"] = p.pcs
+		}
+		if p.vcn != "" {
+			t["verifyPeerCertByName"] = p.vcn
+		}
 		if p.fp != "" {
 			t["fingerprint"] = p.fp
 		}
@@ -316,7 +334,43 @@ func stream(p params, address string) (map[string]any, error) {
 	default:
 		return nil, fmt.Errorf("security %q is not supported", p.security)
 	}
+	if fm := fragmentMask(p.fragment); fm != nil {
+		s["finalmask"] = map[string]any{"tcp": []any{fm}}
+	}
 	return s, nil
+}
+
+// fragmentMask is Xray's "fragment" TCP mask for a link's
+// fragment=packets,length,delay (as Hiddify and MahsaNG write it, e.g.
+// "tlshello,100-200,10-20"): the ClientHello goes out in small pieces, which
+// on Iranian networks gets TLS to a CDN past SNI filtering. Nil when the
+// link asks for none or the value cannot be read.
+func fragmentMask(v string) map[string]any {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return nil
+	}
+	parts := strings.Split(v, ",")
+	if len(parts) != 3 {
+		return nil
+	}
+	packets := strings.ToLower(strings.TrimSpace(parts[0]))
+	length, delay := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
+	if packets != "tlshello" && !rangeText(packets) || !rangeText(length) || !rangeText(delay) || strings.HasPrefix(length, "0") {
+		return nil
+	}
+	return map[string]any{"type": "fragment", "settings": map[string]any{"packets": packets, "length": length, "delay": delay}}
+}
+
+// rangeText is "n" or "n-m" with n <= m, small numbers.
+func rangeText(s string) bool {
+	a, b, ranged := strings.Cut(s, "-")
+	if !ranged {
+		b = a
+	}
+	x, err1 := strconv.Atoi(a)
+	y, err2 := strconv.Atoi(b)
+	return err1 == nil && err2 == nil && x >= 0 && x <= y && y <= 65535
 }
 
 func orDefault(s, d string) string {
@@ -470,6 +524,88 @@ func parseSS(link string) (Config, error) {
 		Outbound: map[string]any{
 			"protocol": "shadowsocks",
 			"settings": map[string]any{"servers": []any{map[string]any{"address": host, "port": port, "method": method, "password": pass}}},
+		},
+	}, nil
+}
+
+// parseHysteria2 reads a Hysteria 2 link (hy2:// or hysteria2://,
+// auth@host:port, with sni, obfs=salamander and obfs-password) into
+// Xray's own Hysteria 2 outbound (Xray 26.1.23 and later): QUIC to the
+// server, which on networks that let UDP through is often the fastest
+// way out. A port list or range (port hopping) uses its first port.
+func parseHysteria2(link string) (Config, error) {
+	scheme, rest, _ := strings.Cut(link, "://")
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		end = len(rest)
+	}
+	authority, suffix := rest[:end], rest[end:]
+	userinfo, hp := "", authority
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		userinfo, hp = authority[:at], authority[at+1:]
+	}
+	host, portText := hp, "443"
+	if strings.HasPrefix(hp, "[") {
+		i := strings.IndexByte(hp, ']')
+		if i < 0 {
+			return Config{}, errors.New("the link has no server address")
+		}
+		host = hp[:i+1]
+		if tail := hp[i+1:]; strings.HasPrefix(tail, ":") {
+			portText = tail[1:]
+		}
+	} else if h, pt, ok := strings.Cut(hp, ":"); ok {
+		host, portText = h, pt
+	}
+	// "443,8443-8450" or "20000-30000": the first port.
+	first := strings.FieldsFunc(portText, func(r rune) bool { return r == ',' || r == '-' })
+	if len(first) == 0 {
+		return Config{}, errors.New("the link has no server address")
+	}
+	u, err := url.Parse(scheme + "://" + host + ":" + first[0] + suffix)
+	if err != nil {
+		return Config{}, err
+	}
+	h, port, err := hostPort(u)
+	if err != nil {
+		return Config{}, err
+	}
+	auth, err := url.PathUnescape(userinfo)
+	if err != nil {
+		auth = userinfo
+	}
+	q := u.Query()
+	sni := orDefault(q.Get("sni"), q.Get("peer"))
+	t := map[string]any{"serverName": sni, "alpn": []string{"h3"}}
+	if pcs := q.Get("pcs"); pcs != "" {
+		t["pinnedPeerCertSha256"] = pcs
+	}
+	if vcn := q.Get("vcn"); vcn != "" {
+		t["verifyPeerCertByName"] = vcn
+	}
+	st := map[string]any{
+		"network":          "hysteria",
+		"hysteriaSettings": map[string]any{"version": 2, "auth": auth},
+		"security":         "tls",
+		"tlsSettings":      t,
+	}
+	switch obfs := strings.ToLower(q.Get("obfs")); obfs {
+	case "", "none":
+	case "salamander":
+		pass := q.Get("obfs-password")
+		if len(pass) < 4 {
+			return Config{}, errors.New("a salamander link needs obfs-password")
+		}
+		st["finalmask"] = map[string]any{"udp": []any{map[string]any{"type": "salamander", "settings": map[string]any{"password": pass}}}}
+	default:
+		return Config{}, fmt.Errorf("hysteria obfs %q is not supported", obfs)
+	}
+	return Config{
+		Name: linkName(u.Fragment, h, port), Protocol: "hysteria", Address: h, Port: port,
+		Outbound: map[string]any{
+			"protocol":       "hysteria",
+			"settings":       map[string]any{"version": 2, "address": h, "port": port},
+			"streamSettings": st,
 		},
 	}, nil
 }

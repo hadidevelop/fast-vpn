@@ -75,6 +75,12 @@ func sanitize(o map[string]any) {
 			delete(so, "dialerProxy")
 			delete(so, "interface")
 		}
+		// Xray 26 refuses to start at all with "allowInsecure" (removed in
+		// favour of pinnedPeerCertSha256): an imported outbound that still
+		// has it is run with the certificate checked instead.
+		if t, ok := ss["tlsSettings"].(map[string]any); ok {
+			delete(t, "allowInsecure")
+		}
 	}
 }
 
