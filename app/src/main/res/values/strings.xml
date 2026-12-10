@@ -77,7 +77,7 @@
     <string name="ob3_title">چطور می‌خواهید وصل شوید؟</string>
     <string name="ob3_body">بعداً هم از صفحهٔ اصلی می‌توانید عوض کنید.</string>
     <string name="ob_choose_mozilla">با حساب فایرفاکس (رایگان)</string>
-    <string name="ob_choose_warp">با WARP رایگان، بدون حساب</string>
+    <string name="ob_choose_auto">خودکار، بدون حساب (پیشنهادی)</string>
     <string name="next">بعدی</string>
     <string name="skip">رد شدن</string>
     <string name="back">بازگشت</string>
@@ -504,4 +504,8 @@
     <string name="cf_masque">MASQUE (پیشنهادی)</string>
     <string name="cf_wireguard">WireGuard (پیشرفته)</string>
     <string name="cf_wireguard_hint">WireGuard روی بیشتر اپراتورهای ایران بسته است. فقط اگر MASQUE وصل نشد امتحانش کنید.</string>
+    <string name="usage_section">مصرف داده</string>
+    <string name="usage_month">این ماه، از راه VPN</string>
+    <string name="usage_value">دانلود %1$s · آپلود %2$s</string>
+    <string name="usage_reset">صفر کردن</string>
 </resources>

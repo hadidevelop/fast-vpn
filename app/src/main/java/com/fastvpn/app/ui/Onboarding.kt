@@ -107,9 +107,11 @@ fun OnboardingScreen(engineAvailable: Boolean, onDone: (ConnectionMode) -> Unit)
                 )
                 if (page == 2) {
                     Spacer(Modifier.height(28.dp))
-                    ChoiceButton(Ic.account, stringResource(R.string.ob_choose_mozilla), true, engineAvailable) { onDone(ConnectionMode.FIREFOX) }
+                    // Auto first: it needs no account and tries every way in
+                    // turn; Firefox depends on Mozilla's quota and region.
+                    ChoiceButton(Ic.bolt, stringResource(R.string.ob_choose_auto), true, true) { onDone(ConnectionMode.AUTO) }
                     Spacer(Modifier.height(12.dp))
-                    ChoiceButton(Ic.bolt, stringResource(R.string.ob_choose_warp), false, true) { onDone(ConnectionMode.WARP) }
+                    ChoiceButton(Ic.account, stringResource(R.string.ob_choose_mozilla), false, engineAvailable) { onDone(ConnectionMode.FIREFOX) }
                 }
             }
         }

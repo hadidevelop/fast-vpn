@@ -92,9 +92,9 @@ type Exit struct {
 	// are often wrong, so the app shows the operator instead of a city.
 	Org    string `json:"org,omitempty"`
 	ASN    int    `json:"asn,omitempty"`
-	Source  string `json:"source"`
-	MS      int64  `json:"ms"`
-	Direct  bool   `json:"direct,omitempty"`
+	Source string `json:"source"`
+	MS     int64  `json:"ms"`
+	Direct bool   `json:"direct,omitempty"`
 }
 
 type exitDialer func(ctx context.Context, addr string) (net.Conn, error)

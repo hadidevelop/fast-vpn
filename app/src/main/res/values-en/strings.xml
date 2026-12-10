@@ -75,7 +75,7 @@
     <string name="ob3_title">How do you want to connect?</string>
     <string name="ob3_body">You can change it later on the home screen.</string>
     <string name="ob_choose_mozilla">With a Firefox account (free)</string>
-    <string name="ob_choose_warp">With free WARP, no account</string>
+    <string name="ob_choose_auto">Automatic, no account (recommended)</string>
     <string name="next">Next</string>
     <string name="skip">Skip</string>
     <string name="back">Back</string>
@@ -492,4 +492,8 @@
     <string name="cf_masque">MASQUE (recommended)</string>
     <string name="cf_wireguard">WireGuard (advanced)</string>
     <string name="cf_wireguard_hint">WireGuard is blocked on most Iranian networks. Try it only if MASQUE does not connect.</string>
+    <string name="usage_section">Data use</string>
+    <string name="usage_month">This month, through the VPN</string>
+    <string name="usage_value">Down %1$s · Up %2$s</string>
+    <string name="usage_reset">Reset</string>
 </resources>

@@ -221,7 +221,10 @@ private fun MasqueList(vm: MainViewModel, selected: String) {
 private fun WarpList(vm: MainViewModel, selected: String) {
     val all by vm.warpEndpoints.collectAsStateWithLifecycle()
     // Keys must be unique; a scan could name one gateway twice.
-    val endpoints = remember(all) { all.distinctBy { it.endpoint } }
+    // Answered ones first, fastest on top; the order otherwise kept.
+    val endpoints = remember(all) {
+        all.distinctBy { it.endpoint }.sortedWith(compareBy({ if (it.ping > 0) 0 else 1 }, { if (it.ping > 0) it.ping else 0L }))
+    }
     val appear = rememberAppearState()
     val scanning by vm.scanning.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {

@@ -165,7 +165,7 @@ func TestSocksUnixSocket(t *testing.T) {
 	if n, a := socksNetwork("127.0.0.1:9050"); n != "tcp" || a != "127.0.0.1:9050" {
 		t.Fatalf("got %s %s", n, a)
 	}
-	if socketPath("/" + strings.Repeat("x", 120)) != "" {
+	if socketPath("/"+strings.Repeat("x", 120)) != "" {
 		t.Fatal("too long a path accepted")
 	}
 }

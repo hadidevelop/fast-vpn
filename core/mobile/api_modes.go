@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/armanlife/arman-vpn-client/core/internal/masque"
 	"github.com/armanlife/arman-vpn-client/core/internal/npv"
 	"github.com/armanlife/arman-vpn-client/core/internal/psiphon"
 	"github.com/armanlife/arman-vpn-client/core/internal/service"
@@ -90,6 +92,14 @@ func handleXrayFetch(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Directly when the path did not work.
 		cs, skipped, err = xray.Fetch(ctx, &http.Client{Timeout: 40 * time.Second}, req.URL)
+	}
+	if err != nil && currentVPN() == nil {
+		// The subscription's own address is often filtered (freesocks.org
+		// and its mirrors, t.me/patt_channel_x/250): with the VPN off it
+		// is fetched once more through a MASQUE tunnel opened for it.
+		if mcs, mskipped, merr := fetchOverMasque(ctx, req.URL); merr == nil {
+			cs, skipped, err = mcs, mskipped, nil
+		}
 	}
 	rep := parsedReply{Configs: cs, Skipped: skipped}
 	if err != nil {
@@ -262,4 +272,42 @@ func handleTorBridges(w http.ResponseWriter, r *http.Request) {
 	_ = os.MkdirAll(dir, 0o700)
 	_ = os.WriteFile(filepath.Join(dir, "fetched.txt"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 	service.WriteJSON(w, http.StatusOK, map[string]any{"fetched": len(lines)})
+}
+
+// fetchOverMasque downloads a subscription through MASQUE (WARP over
+// HTTP/2 with a whitelisted name), the tunnel opened for it and closed
+// after unless it was up already.
+func fetchOverMasque(ctx context.Context, url string) ([]xray.Config, int, error) {
+	e := masqueFor(runDir)
+	opened := false
+	if e.Tunnel() == nil {
+		mctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		h2, _ := masque.AutoAttempts(e.Options().SNI)
+		err := e.ConnectEach(mctx, h2, 10*time.Second)
+		cancel()
+		if err != nil {
+			e.Close()
+			return nil, 0, err
+		}
+		opened = true
+	}
+	defer func() {
+		// A VPN that started meanwhile keeps the tunnel.
+		if opened && currentVPN() == nil {
+			e.Close()
+		}
+	}()
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			t := e.Tunnel()
+			if t == nil {
+				return nil, errTunnelDown
+			}
+			return tunnelDial(ctx, t, addr)
+		},
+		ForceAttemptHTTP2:   true,
+		TLSHandshakeTimeout: 15 * time.Second,
+	}
+	defer tr.CloseIdleConnections()
+	return xray.Fetch(ctx, &http.Client{Transport: tr, Timeout: 40 * time.Second}, url)
 }

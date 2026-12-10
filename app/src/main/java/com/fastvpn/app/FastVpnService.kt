@@ -305,11 +305,14 @@ class FastVpnService : VpnService() {
     // both.
     private suspend fun monitor(): Ended {
         watchScreen()
+        Usage.init(this)
+        Usage.sessionStarted()
         CoreMonitor.want(MONITOR, statusInterval())
         try {
             return follow()
         } finally {
             CoreMonitor.drop(MONITOR)
+            Usage.flush()
         }
     }
 
@@ -335,6 +338,7 @@ class FastVpnService : VpnService() {
                 return Ended(EngineErrors.messageFor(code), engineDetail, retry)
             }
             VpnState.stats(st.pingMs, st.down, st.up, st.totalDown, st.totalUp)
+            Usage.sample(st.totalDown, st.totalUp)
             // Turning the hotspot on need not change the phone's own network,
             // so no callback says it: look now and then.
             if (st.share.on && tick % SHARE_FOLLOW_TICKS == 0) runCatching { EngineCore.followShareAddresses(st.share) }

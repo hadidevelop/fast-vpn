@@ -48,6 +48,7 @@ import com.fastvpn.app.LeakTest
 import com.fastvpn.app.MasqueTransport
 import com.fastvpn.app.MozAccount
 import com.fastvpn.app.R
+import com.fastvpn.app.Usage
 import com.fastvpn.app.SplitMode
 import com.fastvpn.app.ThemeMode
 import kotlin.math.roundToInt
@@ -138,6 +139,19 @@ fun SettingsScreen(
             Spacer(Modifier.height(12.dp))
             Hint(Ic.warning, stringResource(R.string.private_dns_hint), stringResource(R.string.open_settings)) {
                 runCatching { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+        }
+
+        SectionTitle(stringResource(R.string.usage_section))
+        Card {
+            androidx.compose.runtime.remember { Usage.init(context) }
+            val usage by Usage.state.collectAsStateWithLifecycle()
+            Row2(
+                Ic.down,
+                stringResource(R.string.usage_month),
+                stringResource(R.string.usage_value, Format.bytes(usage.down), Format.bytes(usage.up)),
+            ) {
+                androidx.compose.material3.TextButton(onClick = { Usage.reset() }) { Text(stringResource(R.string.usage_reset)) }
             }
         }
 
