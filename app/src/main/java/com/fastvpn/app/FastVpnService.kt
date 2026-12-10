@@ -85,6 +85,14 @@ class FastVpnService : VpnService() {
     @Volatile
     private var stopping = false
 
+    // Set by ACTION_RESTART: the next session establishes a fresh TUN.
+    @Volatile
+    private var rebuildTun = false
+
+    // ACTION_CONNECT arrived while stop() was running.
+    @Volatile
+    private var connectAfterStop = false
+
     private var engineHeld = false
     private var sessionStart = 0L
     private var lastTitle = ""
@@ -105,6 +113,7 @@ class FastVpnService : VpnService() {
         AppSettings.init(this)
         when (intent?.action) {
             ACTION_DISCONNECT -> {
+                connectAfterStop = false
                 if (job == null && !stopping) {
                     stopForegroundCompat()
                     stopSelf()
@@ -117,6 +126,11 @@ class FastVpnService : VpnService() {
             ACTION_RESTART -> {
                 val running = job
                 if (running?.isActive == true && !stopping) {
+                    // A restart applies changed settings (mode, split tunnel,
+                    // Iranian routes): the next session builds a new TUN
+                    // instead of reusing the one the kill switch keeps, whose
+                    // MTU, DNS, routes and app list are the old ones.
+                    rebuildTun = true
                     job = scope.launch {
                         running.cancelAndJoin()
                         runCatching { EngineCore.stopVpn() }
@@ -134,7 +148,13 @@ class FastVpnService : VpnService() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (stopping || job?.isActive == true) return START_STICKY
+        if (stopping) {
+            // Connect pressed while the last session is still being torn
+            // down: start again once that is done, instead of losing the tap.
+            connectAfterStop = true
+            return START_STICKY
+        }
+        if (job?.isActive == true) return START_STICKY
         VpnState.start(AppSettings.value.mode)
         job = scope.launch { run() }
         return START_STICKY
@@ -142,6 +162,7 @@ class FastVpnService : VpnService() {
 
     override fun onRevoke() {
         Log.w(TAG, "VPN revoked or another VPN started")
+        connectAfterStop = false
         stop(0)
     }
 
@@ -234,6 +255,16 @@ class FastVpnService : VpnService() {
         }
         VpnState.set(Status.CONNECTING, blocked = false)
         updateNotification(getString(R.string.status_connecting))
+        if (rebuildTun && tun != null) {
+            rebuildTun = false
+            // The new interface first, then the old one closed: Android moves
+            // the traffic to the new TUN, so nothing leaks in between.
+            val fresh = establishTun(mode, routes) ?: return Ended(R.string.err_vpn_permission, retry = false)
+            val old = tun
+            tun = fresh
+            runCatching { old?.close() }
+        }
+        rebuildTun = false
         val pfd = tun ?: establishTun(mode, routes)?.also { tun = it }
             ?: return Ended(R.string.err_vpn_permission, retry = false)
         watchNetwork()
@@ -625,10 +656,18 @@ class FastVpnService : VpnService() {
                 stopWatchingNetwork()
                 sessionStart = 0L
                 stopping = false
-                stopForegroundCompat()
-                stopSelf()
                 closeTun()
-                VpnState.disconnected(errorRes, detail)
+                if (connectAfterStop) {
+                    connectAfterStop = false
+                    // A new session in this same service, still in the
+                    // foreground.
+                    VpnState.start(AppSettings.value.mode)
+                    job = scope.launch { run() }
+                } else {
+                    stopForegroundCompat()
+                    stopSelf()
+                    VpnState.disconnected(errorRes, detail)
+                }
             }
         }
     }
