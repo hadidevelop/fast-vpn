@@ -22,13 +22,16 @@ func TestReadFDTakesDescriptorAndLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	// Read the descriptor before the goroutine starts: f.Fd() races with
+	// the deferred Close when the test returns first.
+	sendFD := int(f.Fd())
 	go func() {
 		c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
 		if err != nil {
 			return
 		}
 		defer c.Close()
-		_, _, _ = c.WriteMsgUnix([]byte(`{"mode":"warp","mtu":1280}`+"\n"), syscall.UnixRights(int(f.Fd())), nil)
+		_, _, _ = c.WriteMsgUnix([]byte(`{"mode":"warp","mtu":1280}`+"\n"), syscall.UnixRights(sendFD), nil)
 		buf := make([]byte, 16)
 		_, _ = c.Read(buf)
 	}()
