@@ -282,3 +282,15 @@ func TestLookupExitWaitsForOrg(t *testing.T) {
 		t.Fatalf("got %+v, %v", e, err)
 	}
 }
+
+func TestExitUserAgent(t *testing.T) {
+	if ua := exitUserAgent("https://api.ip.sb/geoip"); !strings.HasPrefix(ua, "Mozilla/") {
+		t.Fatalf("ip.sb gets %q (it answers 403 to curl)", ua)
+	}
+	if ua := exitUserAgent("https://api-ipv4.ip.sb/geoip"); !strings.HasPrefix(ua, "Mozilla/") {
+		t.Fatalf("api-ipv4.ip.sb gets %q", ua)
+	}
+	if ua := exitUserAgent("https://www.cloudflare.com/cdn-cgi/trace"); ua != "curl/8.5.0" {
+		t.Fatalf("cloudflare gets %q", ua)
+	}
+}

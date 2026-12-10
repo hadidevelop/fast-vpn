@@ -74,6 +74,28 @@ func TestHysteria2Link(t *testing.T) {
 	if st["finalmask"] == nil {
 		t.Fatal("salamander missing")
 	}
+	masks := st["finalmask"].(map[string]any)["udp"].([]any)
+	if len(masks) != 2 || masks[0].(map[string]any)["type"] != "salamander" || masks[1].(map[string]any)["type"] != "udphop" {
+		t.Fatalf("masks %+v", masks)
+	}
+	if hs := masks[1].(map[string]any)["settings"].(map[string]any); hs["remotePorts"] != "443,8443-8450" || hs["interval"] != 30 {
+		t.Fatalf("hop %+v", hs)
+	}
+	one, err := Parse("hy2://pw@example.com:443/?sni=s.example.com&mport=20000-30000&hop-interval=15s#h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hm := one.Outbound["streamSettings"].(map[string]any)["finalmask"].(map[string]any)["udp"].([]any)
+	if hs := hm[0].(map[string]any)["settings"].(map[string]any); hs["remotePorts"] != "20000-30000" || hs["interval"] != 15 {
+		t.Fatalf("mport hop %+v", hs)
+	}
+	plain, _ := Parse("hy2://pw@example.com:443/?sni=s.example.com#p")
+	if plain.Outbound["streamSettings"].(map[string]any)["finalmask"] != nil {
+		t.Fatal("one port must not hop")
+	}
+	if _, err := Parse("hy2://pw@example.com:443,9-3/?sni=s#b"); err == nil {
+		t.Fatal("backwards range accepted")
+	}
 	if _, err := Parse("hysteria2://x@example.com:443?obfs=salamander#n"); err == nil {
 		t.Fatal("salamander without a password accepted")
 	}
@@ -104,5 +126,35 @@ func TestInsecureLinkRunsCheckedAndFragment(t *testing.T) {
 	sanitize(o)
 	if _, ok := o["streamSettings"].(map[string]any)["tlsSettings"].(map[string]any)["allowInsecure"]; ok {
 		t.Fatal("sanitize kept allowInsecure")
+	}
+}
+
+func TestApplyFragment(t *testing.T) {
+	c, _ := Parse("vless://0b1f8a5e-1111-2222-3333-444455556666@example.com:443?security=tls&type=ws&sni=a.example.com#v")
+	if !ApplyFragment(&c, FragmentA) {
+		t.Fatal("TLS config not fragmented")
+	}
+	tcp := c.Outbound["streamSettings"].(map[string]any)["finalmask"].(map[string]any)["tcp"].([]any)
+	if len(tcp) != 2 || tcp[0].(map[string]any)["settings"].(map[string]any)["packets"] != "tlshello" {
+		t.Fatalf("masks %+v", tcp)
+	}
+	if ApplyFragment(&c, FragmentB) {
+		t.Fatal("masks applied twice")
+	}
+	own, _ := Parse("vless://0b1f8a5e-1111-2222-3333-444455556666@example.com:443?security=tls&type=ws&fragment=tlshello,100-200,10-20#o")
+	if ApplyFragment(&own, FragmentA) {
+		t.Fatal("the link's own fragment was replaced")
+	}
+	re, _ := Parse("vless://0b1f8a5e-1111-2222-3333-444455556666@example.com:443?security=reality&pbk=abc&sni=www.microsoft.com#r")
+	if ApplyFragment(&re, FragmentA) {
+		t.Fatal("REALITY fragmented")
+	}
+	hy, _ := Parse("hy2://pw@example.com:443/?sni=s.example.com#h")
+	if ApplyFragment(&hy, FragmentA) {
+		t.Fatal("Hysteria fragmented")
+	}
+	plain, _ := Parse("vless://0b1f8a5e-1111-2222-3333-444455556666@example.com:80?type=ws#p")
+	if ApplyFragment(&plain, FragmentA) {
+		t.Fatal("plain config fragmented")
 	}
 }

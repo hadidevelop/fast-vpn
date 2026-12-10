@@ -293,12 +293,26 @@ func hostOf(u string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(u, "["), "]")
 }
 
+// browserUA is a phone browser's User-Agent. ip.sb answers 403 to
+// curl's (checked 2026-12-10: api.ip.sb/geoip 403 with curl/8.5.0, 200
+// with this one), so its address check always failed.
+const browserUA = "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+// exitUserAgent is the User-Agent for an address source: a browser's for
+// ip.sb, curl's for the rest (some answer plain text only to curl).
+func exitUserAgent(url string) string {
+	if h := hostOf(url); h == "ip.sb" || strings.HasSuffix(h, ".ip.sb") {
+		return browserUA
+	}
+	return "curl/8.5.0"
+}
+
 func askExit(ctx context.Context, client *http.Client, src exitSource) (Exit, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.url, nil)
 	if err != nil {
 		return Exit{}, err
 	}
-	req.Header.Set("User-Agent", "curl/8.5.0")
+	req.Header.Set("User-Agent", exitUserAgent(src.url))
 	req.Header.Set("Accept", "application/json, text/plain")
 	resp, err := client.Do(req)
 	if err != nil {

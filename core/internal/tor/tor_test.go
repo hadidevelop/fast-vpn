@@ -53,8 +53,12 @@ func TestDefaultsParse(t *testing.T) {
 
 func TestPlan(t *testing.T) {
 	p := Plan(Options{}, nil)
-	if len(p) != 2 || p[0][0].Transport != Snowflake || p[1][0].Transport != WebTunnel {
+	if len(p) != 3 || p[0][0].Transport != Snowflake || p[1][0].Transport != WebTunnel || p[2][0].Transport != Meek {
 		t.Fatalf("auto plan: %d steps", len(p))
+	}
+	p = Plan(Options{}, []string{"obfs4 9.9.9.9:1 cert=q iat-mode=0"})
+	if len(p) != 4 || p[2][0].Transport != Obfs4 || p[3][0].Transport != Meek {
+		t.Fatalf("auto plan with fetched obfs4: %d steps", len(p))
 	}
 	own := "# mine\nobfs4 5.6.7.8:9 cert=zz iat-mode=0\n\nwebtunnel [2001:db8::9]:443 url=https://w.example/p\nbad line"
 	p = Plan(Options{Transport: WebTunnel, Bridges: own}, nil)

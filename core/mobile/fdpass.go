@@ -39,6 +39,12 @@ type tunRequest struct {
 	SSH     *sshtun.Options  `json:"ssh,omitempty"`
 	// Chain carries the stream mode through an outer hop (chain.go).
 	Chain *chainReq `json:"chain,omitempty"`
+	// Direct are Direct mode's settings.
+	Direct *directReq `json:"direct,omitempty"`
+	// AutoFirst names the Auto step to try first (what last worked on
+	// this network, as the app remembers it per operator); the others
+	// keep their order.
+	AutoFirst string `json:"auto_first,omitempty"`
 }
 
 type tunReply struct {

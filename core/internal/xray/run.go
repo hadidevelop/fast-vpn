@@ -64,6 +64,9 @@ type Upstream struct {
 type RunOptions struct {
 	// Upstream, when set, carries the connections to the servers.
 	Upstream *Upstream
+	// Direct runs Direct mode (DirectConfig): names are resolved by DNS
+	// over HTTPS, its connection fragmented with this variant.
+	Direct FragmentVariant
 }
 
 // sanitize drops what an imported outbound could use to leave the tunnel
@@ -196,9 +199,15 @@ func configJSON(ctx context.Context, cs []Config, ports []int, user, pass string
 		})
 	}
 	outbounds = append(outbounds, map[string]any{"tag": "block", "protocol": "blackhole"})
+	var dns any = map[string]any{"servers": []string{"1.1.1.1", "8.8.8.8"}}
+	if opt.Direct != "" {
+		dns = directDNS()
+		outbounds = append(outbounds, directDNSOutbound(opt.Direct))
+		rules = append([]any{map[string]any{"type": "field", "inboundTag": []string{directDNSTag}, "outboundTag": "direct-dns-out"}}, rules...)
+	}
 	return json.Marshal(map[string]any{
 		"log":       map[string]any{"loglevel": "warning"},
-		"dns":       map[string]any{"servers": []string{"1.1.1.1", "8.8.8.8"}},
+		"dns":       dns,
 		"inbounds":  inbounds,
 		"outbounds": outbounds,
 		"routing":   map[string]any{"domainStrategy": "AsIs", "rules": rules},

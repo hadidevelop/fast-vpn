@@ -189,6 +189,26 @@ func Plan(o Options, fetched []string) [][]Bridge {
 			order = append(order, b.Transport)
 		}
 	}
+	// Auto ends with what still works now and then: obfs4 when Tor's
+	// distribution handed some out for Iran (the built-in ones are known
+	// to the censor), and meek, slow but hard to block, last. They are
+	// no longer offered on their own in the app.
+	if o.Transport != Snowflake && o.Transport != WebTunnel && o.Transport != Obfs4 && o.Transport != Meek {
+		has := func(t string) bool {
+			for _, x := range order {
+				if x == t {
+					return true
+				}
+			}
+			return false
+		}
+		if len(fetchedOf(fetched, Obfs4)) > 0 && !has(Obfs4) {
+			order = append(order, Obfs4)
+		}
+		if !has(Meek) {
+			order = append(order, Meek)
+		}
+	}
 	var plan [][]Bridge
 	for _, t := range order {
 		if bs := lines(t); len(bs) > 0 {

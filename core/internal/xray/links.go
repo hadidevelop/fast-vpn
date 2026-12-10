@@ -532,7 +532,10 @@ func parseSS(link string) (Config, error) {
 // auth@host:port, with sni, obfs=salamander and obfs-password) into
 // Xray's own Hysteria 2 outbound (Xray 26.1.23 and later): QUIC to the
 // server, which on networks that let UDP through is often the fastest
-// way out. A port list or range (port hopping) uses its first port.
+// way out. A port list or range ("443,20000-30000": port hopping) dials
+// its first port and hops over all of them with Xray's udphop mask, as
+// the Hysteria 2 client does: a censor that throttles one UDP flow after
+// a while meets a new port every hop-interval seconds (default 30).
 func parseHysteria2(link string) (Config, error) {
 	scheme, rest, _ := strings.Cut(link, "://")
 	end := strings.IndexAny(rest, "/?#")
@@ -562,6 +565,10 @@ func parseHysteria2(link string) (Config, error) {
 	if len(first) == 0 {
 		return Config{}, errors.New("the link has no server address")
 	}
+	hop, err := hopPorts(portText)
+	if err != nil {
+		return Config{}, err
+	}
 	u, err := url.Parse(scheme + "://" + host + ":" + first[0] + suffix)
 	if err != nil {
 		return Config{}, err
@@ -575,6 +582,17 @@ func parseHysteria2(link string) (Config, error) {
 		auth = userinfo
 	}
 	q := u.Query()
+	// Some links put the hop ports in the query instead (mport=, ports=).
+	if hop == "" {
+		for _, k := range []string{"mport", "ports"} {
+			if v := strings.TrimSpace(q.Get(k)); v != "" {
+				if hop, err = hopPorts(v); err != nil {
+					return Config{}, err
+				}
+				break
+			}
+		}
+	}
 	sni := orDefault(q.Get("sni"), q.Get("peer"))
 	t := map[string]any{"serverName": sni, "alpn": []string{"h3"}}
 	if pcs := q.Get("pcs"); pcs != "" {
@@ -600,6 +618,27 @@ func parseHysteria2(link string) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("hysteria obfs %q is not supported", obfs)
 	}
+	if hop != "" {
+		interval := 30
+		if v := q.Get("hop-interval"); v != "" {
+			// "30" or "30s".
+			n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(v), "s"))
+			if err != nil || n < 5 || n > 3600 {
+				return Config{}, errors.New("hop-interval must be 5 to 3600 seconds")
+			}
+			interval = n
+		}
+		// Xray wraps the UDP masks in reverse order: hopping goes last so
+		// it wraps the raw socket, under salamander.
+		var masks []any
+		if fm, ok := st["finalmask"].(map[string]any); ok {
+			masks, _ = fm["udp"].([]any)
+		}
+		masks = append(masks, map[string]any{"type": "udphop", "settings": map[string]any{
+			"mode": "intervalLocal,intervalRemote", "remotePorts": hop, "interval": interval,
+		}})
+		st["finalmask"] = map[string]any{"udp": masks}
+	}
 	return Config{
 		Name: linkName(u.Fragment, h, port), Protocol: "hysteria", Address: h, Port: port,
 		Outbound: map[string]any{
@@ -608,4 +647,40 @@ func parseHysteria2(link string) (Config, error) {
 			"streamSettings": st,
 		},
 	}, nil
+}
+
+// hopPorts reads a port list for hopping ("443,8443-8450", "20000-30000")
+// as Xray's PortList takes it. A single port is no hopping: "". At most
+// 16 parts; every port 1-65535 and each range low to high.
+func hopPorts(text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if !strings.ContainsAny(text, ",-") {
+		return "", nil
+	}
+	parts := strings.Split(text, ",")
+	if len(parts) > 16 {
+		return "", errors.New("too many hop ports")
+	}
+	var out []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		a, b, ranged := strings.Cut(p, "-")
+		if !ranged {
+			b = a
+		}
+		x, err1 := strconv.Atoi(strings.TrimSpace(a))
+		y, err2 := strconv.Atoi(strings.TrimSpace(b))
+		if err1 != nil || err2 != nil || x < 1 || y > 65535 || x > y {
+			return "", fmt.Errorf("bad hop port %q", p)
+		}
+		if x == y {
+			out = append(out, strconv.Itoa(x))
+		} else {
+			out = append(out, strconv.Itoa(x)+"-"+strconv.Itoa(y))
+		}
+	}
+	if len(out) == 1 && !strings.Contains(out[0], "-") {
+		return "", nil
+	}
+	return strings.Join(out, ","), nil
 }

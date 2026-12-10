@@ -34,11 +34,16 @@ const (
 	ModePsiphon = "psiphon"
 	ModeDnstt   = "dnstt"
 	ModeSSH     = "ssh"
+	// ModeDirect has no server: Xray sends each connection straight out
+	// with its TLS ClientHello fragmented and names resolved over HTTPS
+	// (xray.DirectConfig; t.me/patt_channel_x/226). The phone keeps its
+	// own address; sites blocked by address or sanctions stay closed.
+	ModeDirect = "direct"
 )
 
 func streamMode(m string) bool {
 	switch m {
-	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH:
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect:
 		return true
 	}
 	return false
@@ -64,6 +69,16 @@ type xrayReq struct {
 	Configs []string `json:"configs"`
 	// Pick is the one config to use; empty tests them and takes the best.
 	Pick string `json:"pick"`
+	// Fragment fragments the TLS ClientHello of every config that sets no
+	// masks of its own (xray.ApplyFragment), with this variant ("a", "b");
+	// empty leaves the configs as they are.
+	Fragment string `json:"fragment,omitempty"`
+}
+
+// directReq are Direct mode's settings.
+type directReq struct {
+	// Variant is the fragment variant, "a" (default) or "b".
+	Variant string `json:"variant"`
 }
 
 // Time each step may take, in its own mode and in Auto.
@@ -73,6 +88,7 @@ const (
 	xrayTime         = 60 * time.Second
 	psiphonTime      = 120 * time.Second
 	dnsttTime        = 45 * time.Second
+	directTime       = 30 * time.Second
 	sshTime          = 40 * time.Second
 	autoXrayTime     = 45 * time.Second
 	autoPsiphonTime  = 75 * time.Second
@@ -245,6 +261,17 @@ func dialMasque(ctx context.Context, e *masque.Engine, target string) (net.Conn,
 
 // xrayConfigs reads the app's configs, the picked one alone when set.
 func xrayConfigs(r xrayReq) []xray.Config {
+	out := xrayConfigsAsIs(r)
+	if r.Fragment != "" {
+		v := xray.ParseFragmentVariant(r.Fragment)
+		for i := range out {
+			xray.ApplyFragment(&out[i], v)
+		}
+	}
+	return out
+}
+
+func xrayConfigsAsIs(r xrayReq) []xray.Config {
 	if r.Pick != "" {
 		if c, err := xray.Parse(r.Pick); err == nil {
 			return []xray.Config{c}
@@ -305,6 +332,24 @@ func openXrayWith(ctx context.Context, r xrayReq, opt xray.RunOptions) (streamPa
 	if err := checkPath(ctx, p); err != nil {
 		p.Close()
 		return nil, fmt.Errorf("Xray %s: %w", cs[0].Name, err)
+	}
+	return p, nil
+}
+
+// openDirect runs Direct mode and checks it reaches the probe page.
+func openDirect(ctx context.Context, r directReq) (streamPath, error) {
+	if !xray.Available() {
+		return nil, errors.New("Xray is not in this build")
+	}
+	v := xray.ParseFragmentVariant(r.Variant)
+	in, err := xray.StartWith(ctx, xrayDir(), []xray.Config{xray.DirectConfig(v)}, xray.RunOptions{Direct: v})
+	if err != nil {
+		return nil, err
+	}
+	p := &xrayPath{in: in, name: "direct-" + string(v)}
+	if err := checkPath(ctx, p); err != nil {
+		p.Close()
+		return nil, fmt.Errorf("Direct: %w", err)
 	}
 	return p, nil
 }
@@ -375,6 +420,12 @@ func (s *vpnSession) openStream(mode string, req tunRequest, limit time.Duration
 				r.Pick = ""
 			}
 			return openXray(ctx, r)
+		case ModeDirect:
+			o := directReq{}
+			if req.Direct != nil {
+				o = *req.Direct
+			}
+			return openDirect(ctx, o)
 		case ModePsiphon:
 			o := psiphon.Options{}
 			if req.Psiphon != nil {

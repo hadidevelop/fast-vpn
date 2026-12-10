@@ -103,7 +103,8 @@ func handleXrayFetch(w http.ResponseWriter, r *http.Request) {
 
 func handleXrayTest(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Configs []string `json:"configs"`
+		Configs  []string `json:"configs"`
+		Fragment string   `json:"fragment"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		service.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -113,6 +114,9 @@ func handleXrayTest(w http.ResponseWriter, r *http.Request) {
 	var idx []int
 	for i, l := range req.Configs {
 		if c, err := xray.Parse(l); err == nil && len(cs) < 40 {
+			if req.Fragment != "" {
+				xray.ApplyFragment(&c, xray.ParseFragmentVariant(req.Fragment))
+			}
 			cs = append(cs, c)
 			idx = append(idx, i)
 		}
@@ -148,6 +152,8 @@ func handleXrayPing(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Configs []string `json:"configs"`
 		Stream  bool     `json:"stream"`
+		// Fragment as in xrayReq: the ping measures what a connect uses.
+		Fragment string `json:"fragment"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		service.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -174,6 +180,9 @@ func handleXrayPing(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			bad = append(bad, xray.Result{Index: i, MS: -1, Error: "unusable config"})
 			continue
+		}
+		if req.Fragment != "" {
+			xray.ApplyFragment(&c, xray.ParseFragmentVariant(req.Fragment))
 		}
 		cs = append(cs, c)
 		idx = append(idx, i)

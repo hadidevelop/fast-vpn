@@ -41,7 +41,17 @@ const OfficialSNI = "consumer-masque.cloudflareclient.com"
 const DefaultSNI = "chatgpt.com"
 
 // AltSNIs are the names offered in the app and tried by auto, in order.
-var AltSNIs = []string{DefaultSNI, OfficialSNI, "discord.com", "www.bing.com"}
+// Since 2026-12-07 Iran blocks MASQUE over HTTP/2 on IPv4 name by name
+// (www.cloudflare.com first) while whitelisted names still pass:
+// chatgpt.com (t.me/patt_channel_x/249), and the other OpenAI and xAI
+// names WhiteAesther's automatic SNI list starts with
+// (t.me/WhiteDNS/2367). The gateway's key is pinned, so the name is only
+// what the firewall reads.
+var AltSNIs = []string{DefaultSNI, "www.chatgpt.com", "chat.openai.com", "grok.com", OfficialSNI, "discord.com", "www.bing.com"}
+
+// h2AltsV4 is how many other names HTTP/2 tries on IPv4: a blocked name
+// is refused at once, so trying a few costs little.
+const h2AltsV4 = 3
 
 // Options are the user's MASQUE settings.
 type Options struct {
@@ -97,12 +107,21 @@ func (a Attempt) String() string {
 
 // altSNI is the first offered name other than sni.
 func altSNI(sni string) string {
-	for _, s := range AltSNIs {
-		if s != sni {
-			return s
-		}
+	if a := altSNIs(sni, 1); len(a) > 0 {
+		return a[0]
 	}
 	return ""
+}
+
+// altSNIs are the first n offered names other than sni.
+func altSNIs(sni string, n int) []string {
+	var out []string
+	for _, s := range AltSNIs {
+		if s != sni && len(out) < n {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // Attempts lists the ways to try, best first. On auto HTTP/3 goes first,
@@ -131,13 +150,18 @@ func Attempts(o Options) []Attempt {
 	if sni == "" {
 		sni = DefaultSNI
 	}
-	alt := altSNI(sni)
 	var out []Attempt
 	for _, h2 := range transports {
+		n := 1
+		if h2 {
+			n = h2AltsV4
+		}
 		for _, v6 := range families {
 			out = append(out, Attempt{HTTP2: h2, IPv6: v6, SNI: sni})
-			if !v6 && alt != "" {
-				out = append(out, Attempt{HTTP2: h2, IPv6: v6, SNI: alt})
+			if !v6 {
+				for _, alt := range altSNIs(sni, n) {
+					out = append(out, Attempt{HTTP2: h2, IPv6: v6, SNI: alt})
+				}
 			}
 		}
 	}
@@ -157,13 +181,21 @@ func Attempts(o Options) []Attempt {
 }
 
 // AutoAttempts are the MASQUE steps of the app's Auto mode: HTTP/2 on
-// IPv6, then HTTP/2 on IPv4 with the other name, then HTTP/3.
+// IPv6 (any name passes there), then HTTP/2 on IPv4 with the chosen name
+// and other whitelisted ones, then HTTP/3.
 func AutoAttempts(sni string) (h2, h3 []Attempt) {
 	if sni == "" {
 		sni = DefaultSNI
 	}
-	alt := altSNI(sni)
-	h2 = []Attempt{{HTTP2: true, IPv6: true, SNI: sni}, {HTTP2: true, SNI: alt}, {HTTP2: true, SNI: sni}}
+	alts := altSNIs(sni, h2AltsV4)
+	h2 = []Attempt{{HTTP2: true, IPv6: true, SNI: sni}}
+	if len(alts) > 0 {
+		h2 = append(h2, Attempt{HTTP2: true, SNI: alts[0]})
+	}
+	h2 = append(h2, Attempt{HTTP2: true, SNI: sni})
+	for _, a := range alts[min(1, len(alts)):] {
+		h2 = append(h2, Attempt{HTTP2: true, SNI: a})
+	}
 	h3 = []Attempt{{IPv6: true, SNI: sni}, {SNI: sni}}
 	return h2, h3
 }

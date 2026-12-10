@@ -47,7 +47,7 @@ const (
 const (
 	warpConnectTime   = 90 * time.Second
 	masqueConnectTime = 80 * time.Second
-	autoMasqueTime    = 95 * time.Second
+	autoMasqueTime    = 110 * time.Second
 	autoWarpTime      = 35 * time.Second
 )
 
@@ -279,7 +279,7 @@ func (s *vpnSession) connect(d *service.Daemon, req tunRequest) error {
 	case s.mode == ModeMasque:
 		return s.connectMasque(masqueConnectTime, nil, 0)
 	case streamMode(s.mode):
-		limits := map[string]time.Duration{ModeTor: torTime + 20*time.Second, ModeXray: xrayTime, ModePsiphon: psiphonTime, ModeDnstt: dnsttTime, ModeSSH: sshTime}
+		limits := map[string]time.Duration{ModeTor: torTime + 20*time.Second, ModeXray: xrayTime, ModePsiphon: psiphonTime, ModeDnstt: dnsttTime, ModeSSH: sshTime, ModeDirect: directTime}
 		over := req.Tor != nil && req.Tor.OverMasque
 		limit := limits[s.mode]
 		if req.Chain != nil && req.Chain.Outer != "" {
@@ -295,6 +295,7 @@ func (s *vpnSession) connect(d *service.Daemon, req tunRequest) error {
 			return err
 		}
 		logx.Info("VPN auto: every tunnel failed, using Firefox")
+		s.step.Store(ModeFirefox)
 		s.mode = ModeFirefox
 	}
 	s.fake = tun.NewMobileFakeDNS()
@@ -335,6 +336,23 @@ func (s *vpnSession) autoSteps(req tunRequest) []autoStep {
 	}
 	if req.SSH != nil && req.SSH.Configured() {
 		steps = append(steps, autoStep{"ssh", ModeSSH, func() error { return s.openStream(ModeSSH, req, autoSSHTime, false) }})
+	}
+	return preferStep(steps, req.AutoFirst)
+}
+
+// preferStep moves the step named first (what worked on this network
+// last time) to the front; the others keep their order.
+func preferStep(steps []autoStep, first string) []autoStep {
+	if first == "" {
+		return steps
+	}
+	for i, st := range steps {
+		if st.name == first && i > 0 {
+			out := make([]autoStep, 0, len(steps))
+			out = append(out, st)
+			out = append(out, steps[:i]...)
+			return append(out, steps[i+1:]...)
+		}
 	}
 	return steps
 }
@@ -495,7 +513,7 @@ func (s *vpnSession) reconnect() {
 		if err := s.masque.Connect(ctx); err != nil {
 			s.setState(StateReconnecting, err.Error())
 		}
-	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH:
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect:
 		if s.redo != nil {
 			if err := s.redo(); err != nil {
 				s.setState(StateReconnecting, err.Error())
@@ -534,7 +552,7 @@ func (s *vpnSession) probe() (int64, error) {
 			return 0, errTunnelDown
 		}
 		c, err = t.DialTCP(ctx, netip.MustParseAddrPort(probeAddr))
-	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH:
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect:
 		p := s.currentPath()
 		if p == nil {
 			return 0, errTunnelDown
@@ -584,7 +602,8 @@ type VPNStatus struct {
 	Since     int64  `json:"since,omitempty"`
 	// Via names the path of a stream mode (transport, config, region).
 	Via string `json:"via,omitempty"`
-	// Step is what Auto tries while connecting.
+	// Step is what Auto tries while connecting, and once connected the
+	// step that worked (the app remembers it per network).
 	Step string `json:"step,omitempty"`
 }
 
@@ -608,8 +627,12 @@ func Status() VPNStatus {
 	if p := s.currentPath(); p != nil {
 		via = p.Via()
 	}
+	step := ""
+	if s.auto {
+		step, _ = s.step.Load().(string)
+	}
 	return VPNStatus{
-		Via:  via,
+		Via: via, Step: step,
 		Mode: s.mode, Auto: s.auto, State: st, Error: msg, PingMS: s.ping.Load(),
 		Down: s.down.Load(), Up: s.up.Load(),
 		TotalDown: s.traffic.Down.Load(), TotalUp: s.traffic.Up.Load(),
