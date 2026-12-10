@@ -84,7 +84,9 @@ func handleXrayFetch(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	cs, skipped, err := xray.Fetch(ctx, pathClient(), req.URL)
+	pc := pathClient()
+	defer pc.CloseIdleConnections()
+	cs, skipped, err := xray.Fetch(ctx, pc, req.URL)
 	if err != nil {
 		// Directly when the path did not work.
 		cs, skipped, err = xray.Fetch(ctx, &http.Client{Timeout: 40 * time.Second}, req.URL)
@@ -237,7 +239,9 @@ func handleTorBridges(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	lines, err := tor.FetchBridges(ctx, pathClient(), req.Country)
+	pc := pathClient()
+	defer pc.CloseIdleConnections()
+	lines, err := tor.FetchBridges(ctx, pc, req.Country)
 	if err != nil {
 		lines, err = tor.FetchBridges(ctx, &http.Client{Timeout: 40 * time.Second}, req.Country)
 	}

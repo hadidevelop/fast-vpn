@@ -80,7 +80,12 @@ func handleFetch(w http.ResponseWriter, r *http.Request) {
 	}
 	// The bytes as they are, so lengths and ranges stay true.
 	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := fetchClient().Do(req)
+	client := fetchClient()
+	// A Transport per request: its kept connections (and their reader
+	// goroutines) would otherwise wait for IdleConnTimeout after each
+	// download chunk.
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
 	if err != nil {
 		service.WriteJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
