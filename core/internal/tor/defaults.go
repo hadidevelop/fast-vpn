@@ -6,13 +6,17 @@ package tor
 
 // DefaultSnowflake are the Snowflake bridges (broker reached through a CDN).
 var DefaultSnowflake = []string{
-	"snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,www.datapacket.com ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
-	"snowflake 192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA url=https://1098762253.rsc.cdn77.org/ fronts=app.datapacket.com,www.datapacket.com ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+	"snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 url=https://1098762253.rsc.cdn77.org/ fronts=www.phpmyadmin.net,app.datapacket.com,www.datapacket.com ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+	"snowflake 192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA url=https://1098762253.rsc.cdn77.org/ fronts=www.phpmyadmin.net,app.datapacket.com,www.datapacket.com ice=stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
 }
 
 // DefaultWebTunnel are WebTunnel bridges (HTTPS to an ordinary looking site).
 var DefaultWebTunnel = []string{
-	"webtunnel [2001:db8:791c:13ac:e5c3:5f1d:451a:f0b0]:443 97DAD2681D6107702CB6CD502B74710B0123AEC1 url=https://cannoli.tho.st/Jgwixj8s1uDyCStGbOgVWP70 ver=0.0.7",
+	// cannoli.tho.st answered 502 (its bridge gone) in December 2026; these
+	// two are what moat handed out for Iran then, and answered the
+	// WebSocket upgrade (101).
+	"webtunnel [2001:db8:bdee:efbf:624e:cea1:95d3:eb74]:443 E87BF288409E3EC49E7F1265275EE6D72DCD6D65 url=https://briefmarke2.wvss-mannheim.de/AP5Q6vnImmpTU9SNeIGKwBGI ver=0.0.5",
+	"webtunnel [2001:db8:8a5:a57:ca9f:6748:e6d4:7a2d]:443 B002C8CAE75B2313B1F9BCA36235024BC9493BDD url=https://www5.ruhnama.net/Hejg6FFwwwhPM4D1czDWvlw8 ver=0.0.5",
 	"webtunnel [2001:db8:99cc:9df:a1e8:59b5:9967:6456]:443 3F6FD4574A9F991E4D21B5EE7719DAE3E3B4004E url=https://bridge.looff.net/C7hlOTk8Rs61alM8aDbwDOqD ver=0.0.4",
 }
 

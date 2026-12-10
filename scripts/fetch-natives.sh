@@ -22,6 +22,9 @@ declare -A XRAY_SHA256=(
   [armeabi-v7a]=19c51e08a6562705fb1cb032a84fd87df21d7e27b194f035be7e754dbe3a97b3
 )
 PSIPHON_VERSION=v2.0.44
+# SHA-256 of GitHub's source tarball of that tag (codeload); a changed
+# archive stops the build instead of compiling unchecked code into the APK.
+PSIPHON_SHA256=304a7ed096484d7f2c00df3d424e077604ccc65c6f991c5f22f56b44b03c94cd
 PSIPHON_GO=go1.26.10
 
 what=() abis=()
@@ -61,7 +64,10 @@ fetch_xray() {
 build_psiphon() {
   local src="$work/psiphon"
   mkdir -p "$src"
-  curl -fsSL "https://codeload.github.com/Psiphon-Labs/psiphon-tunnel-core/tar.gz/refs/tags/$PSIPHON_VERSION" | tar xz -C "$src" --strip-components=1
+  local tgz="$work/psiphon-$PSIPHON_VERSION.tar.gz"
+  curl -fsSL -o "$tgz" "https://codeload.github.com/Psiphon-Labs/psiphon-tunnel-core/tar.gz/refs/tags/$PSIPHON_VERSION"
+  check "$tgz" "$PSIPHON_SHA256"
+  tar xzf "$tgz" -C "$src" --strip-components=1
   local ndk="${ANDROID_NDK_HOME:-}" tc mod=-mod=mod
   [ -d "$src/vendor" ] && mod=-mod=vendor
   [ -n "$ndk" ] && tc="$ndk/toolchains/llvm/prebuilt/linux-x86_64"
