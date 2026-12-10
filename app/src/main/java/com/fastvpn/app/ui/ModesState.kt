@@ -50,6 +50,8 @@ class ModesState {
     val torFetched: StateFlow<Int> = _torFetched
 }
 
+private const val QR_DECODE_MAX_PX = 2048
+
 private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
 
 private fun MainViewModel.restartIf(vararg modes: ConnectionMode) {
@@ -114,7 +116,18 @@ fun MainViewModel.importXrayQr(uri: Uri) {
     viewModelScope.launch {
         val text = withContext(Dispatchers.Default) {
             runCatching {
-                val opts = BitmapFactory.Options().apply { inSampleSize = 1 }
+                // Read the size first, then decode at most ~2048 px a side: a
+                // 50 MP photo at full size is 200 MB, more than a 3 GB
+                // phone's app heap.
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                application.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= QR_DECODE_MAX_PX) sample *= 2
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                }
                 val bmp = application.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
                     ?: return@runCatching null
                 val scaled = if (bmp.width > 1600 || bmp.height > 1600) {

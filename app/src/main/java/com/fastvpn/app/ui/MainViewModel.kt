@@ -178,7 +178,31 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun setVisible(on: Boolean) {
         visible.value = on
-        if (on) refreshDirectExit()
+        if (on) {
+            reviveCore()
+            refreshDirectExit()
+        }
+    }
+
+    // Back on screen after the core was ended (on a phone short of memory
+    // Android ends it while the app sits in the background, and nothing
+    // started it again, so accounts and statuses stayed stale): start it
+    // again and read what the screens show.
+    private fun reviveCore() {
+        if (!engineAvailable || !holding || EngineCore.isRunning) return
+        viewModelScope.launch {
+            try {
+                EngineCore.ensureStarted(app)
+                _coreReady.value = true
+                _coreError.value = ""
+                refreshMozilla()
+                refreshWarp()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _coreError.value = e.message.orEmpty()
+            }
+        }
     }
 
     private val _leak = MutableStateFlow<LeakUi>(LeakUi.Idle)
@@ -663,7 +687,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         AppSettings.setBypassIran(on)
         viewModelScope.launch {
             runCatching { EngineCore.setIranDirect(on) }
-            if (vpn.value.mode.tunnel) VpnControl.restartIfRunning(app)
+            // The stream modes (Xray, Psiphon, Tor, dnstt, SSH) leave Iran's
+            // networks out of the TUN too (FastVpnService.addRoutes).
+            if (vpn.value.mode.tunnel || vpn.value.mode.stream) VpnControl.restartIfRunning(app)
         }
     }
 
