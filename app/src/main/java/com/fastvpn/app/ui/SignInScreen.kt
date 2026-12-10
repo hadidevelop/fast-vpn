@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.content.Intent
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedContent
@@ -79,7 +81,9 @@ import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
 import com.fastvpn.app.R
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 @Composable
@@ -325,7 +329,14 @@ fun BrowserSignInScreen(
         val addr = openProxy()
         if (addr != null && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             val cfg = ProxyConfig.Builder().addProxyRule(addr).build()
-            proxySet = runCatching { ProxyController.getInstance().setProxyOverride(cfg, { it.run() }, {}) }.isSuccess
+            // The override applies asynchronously: wait for it (briefly), or
+            // the first page load goes out directly, where Mozilla's sign-in
+            // may be blocked.
+            val applied = CompletableDeferred<Unit>()
+            proxySet = runCatching {
+                ProxyController.getInstance().setProxyOverride(cfg, { it.run() }) { applied.complete(Unit) }
+            }.isSuccess
+            if (proxySet) withTimeoutOrNull(PROXY_APPLY_WAIT_MS) { applied.await() }
         }
         ready = true
     }
@@ -377,12 +388,28 @@ fun BrowserSignInScreen(
                                 return true
                             }
 
+                            // Only Mozilla's account pages stay in this
+                            // view; anything else (a help link, an ad) opens
+                            // in the browser, so no other site can talk to
+                            // the FastFxa bridge.
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                if (!request.isForMainFrame || trustedFxaUrl(request.url)) return false
+                                runCatching {
+                                    view.context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, request.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                                return true
+                            }
+
                             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                                view.evaluateJavascript(HOOK_JS, null)
+                                channel.trusted = url != null && trustedFxaUrl(Uri.parse(url))
+                                if (channel.trusted) view.evaluateJavascript(HOOK_JS, null)
                             }
 
                             override fun onPageFinished(view: WebView, url: String?) {
-                                view.evaluateJavascript(HOOK_JS, null)
+                                channel.trusted = url != null && trustedFxaUrl(Uri.parse(url))
+                                if (channel.trusted) view.evaluateJavascript(HOOK_JS, null)
                                 loading = false
                             }
                         }
@@ -420,13 +447,29 @@ private const val HOOK_JS = """
 })();
 """
 
+// HTTPS pages of Mozilla's accounts service (and its content server).
+private fun trustedFxaUrl(u: Uri): Boolean {
+    if (u.scheme != "https") return false
+    val host = u.host?.lowercase() ?: return false
+    return host == "accounts.firefox.com" || host.endsWith(".accounts.firefox.com") ||
+        host == "api.accounts.firefox.com" || host == "accounts.mozilla.org"
+}
+
+private const val PROXY_APPLY_WAIT_MS = 3_000L
+
 private class FxaChannel(private val view: WebView, private val onSession: (String, String) -> Unit) {
+    // Whether the page in the view now is Mozilla's (set by the client on
+    // each page): messages from any other page are ignored.
+    @Volatile
+    var trusted = false
+
     @Volatile
     private var token = ""
     private val tokenPattern = Regex("^[0-9a-f]{64}$")
 
     @JavascriptInterface
     fun postMessage(raw: String) {
+        if (!trusted) return
         val m = runCatching { JSONObject(raw) }.getOrNull() ?: return
         if (m.optString("kind") != "webchannel") return
         val detail = m.optJSONObject("detail") ?: return
