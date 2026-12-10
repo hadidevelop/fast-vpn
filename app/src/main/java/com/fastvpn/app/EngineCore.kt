@@ -8,6 +8,12 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -153,6 +159,30 @@ data class SignInStep(
     val captcha: String,
 ) {
     val finished get() = step == "done" || step == "failed" || step == "cancelled"
+}
+
+// Runs action, on another thread, as soon as the scope is cancelled, while
+// the caller is still blocked in a read that does not see the cancel.
+// Job.invokeOnCompletion cannot do this: its handler only runs once the
+// job has completed, which a coroutine blocked in a read never does. Call
+// dispose() when the blocking part is over (also when it ended normally).
+internal class CancelHook(private val watcher: Job, private val done: AtomicBoolean) {
+    fun dispose() {
+        done.set(true)
+        watcher.cancel()
+    }
+}
+
+internal fun CoroutineScope.onCancel(action: () -> Unit): CancelHook {
+    val done = AtomicBoolean(false)
+    val watcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            if (!done.get()) action()
+        }
+    }
+    return CancelHook(watcher, done)
 }
 
 object EngineCore {
@@ -367,11 +397,11 @@ object EngineCore {
             val l = link
             if (l != null && timeoutMs <= LINK_MAX_TIMEOUT_MS) {
                 val tag = Any()
-                val closer = coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { l.abort(tag) }
+                val closer = onCancel { l.abort(tag) }
                 val r = try {
                     l.tryRequest(method, path, token, body?.toString(), timeoutMs, tag)
                 } finally {
-                    closer?.dispose()
+                    closer.dispose()
                 }
                 if (r != null) {
                     ensureActive()
@@ -387,7 +417,7 @@ object EngineCore {
             // A blocking read does not see a cancel: closing the connection
             // ends it, so a cancelled caller does not hold a thread until the
             // read timeout.
-            val closer = coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { c.disconnect() }
+            val closer = onCancel { c.disconnect() }
             try {
                 c.requestMethod = method
                 c.connectTimeout = 5_000
@@ -408,7 +438,7 @@ object EngineCore {
                 ensureActive()
                 text
             } finally {
-                closer?.dispose()
+                closer.dispose()
                 c.disconnect()
             }
         }
@@ -468,6 +498,10 @@ object EngineCore {
         withContext(Dispatchers.IO) {
             if (base.isEmpty()) throw EngineException("Engine core is not running")
             val c = URL("$base/api/locations/ping").openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            // A blocking read does not see the cancel (a second tap on
+            // Connect while Fastest is looking): closing the connection ends
+            // it at once and stops the core's test.
+            val closer = onCancel { c.disconnect() }
             try {
                 c.requestMethod = "POST"
                 c.connectTimeout = 5_000
@@ -511,8 +545,10 @@ object EngineCore {
                 }
                 // A core that answered without streaming (a plain JSON body)
                 // would end here with no result line.
+                ensureActive()
                 result ?: throw EngineException("ping ended without a result")
             } finally {
+                closer.dispose()
                 c.disconnect()
             }
         }
@@ -579,6 +615,14 @@ object EngineCore {
     ): String? =
         withContext(Dispatchers.IO) {
             val socket = LocalSocket()
+            // The reply can take minutes (Auto tries every way). A restart or
+            // a stop cancels this coroutine, but a blocking read does not see
+            // it: shutting the socket down ends the read at once, so
+            // ACTION_RESTART does not wait for the core's answer.
+            val closer = onCancel {
+                runCatching { socket.shutdownInput() }
+                runCatching { socket.close() }
+            }
             try {
                 socket.connect(LocalSocketAddress(tunSocket(context).absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
                 // Auto may try every way in turn before it answers; the core
@@ -602,8 +646,10 @@ object EngineCore {
                 val j = JSONObject(reply)
                 if (j.optBoolean("ok")) null else j.optString("error").ifBlank { "unknown error" }
             } catch (e: IOException) {
+                ensureActive()
                 e.message ?: "TUN hand-over failed"
             } finally {
+                closer.dispose()
                 runCatching { socket.close() }
             }
         }
@@ -762,7 +808,7 @@ object EngineCore {
             val c = URL("$base/api/mobile/xray/ping").openConnection(Proxy.NO_PROXY) as HttpURLConnection
             // A blocking read does not see the cancel: closing the
             // connection ends it.
-            val closer = coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { c.disconnect() }
+            val closer = onCancel { c.disconnect() }
             try {
                 c.requestMethod = "POST"
                 c.connectTimeout = 5_000
@@ -807,7 +853,7 @@ object EngineCore {
                 ensureActive()
                 result ?: throw EngineException("ping ended without a result")
             } finally {
-                closer?.dispose()
+                closer.dispose()
                 c.disconnect()
             }
         }
