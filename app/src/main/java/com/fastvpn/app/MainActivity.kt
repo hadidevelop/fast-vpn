@@ -52,6 +52,7 @@ import com.fastvpn.app.ui.PsiphonScreen
 import com.fastvpn.app.ui.SshScreen
 import com.fastvpn.app.ui.TorScreen
 import com.fastvpn.app.ui.XrayScreen
+import com.fastvpn.app.ui.CleanIpScreen
 import com.fastvpn.app.ui.AppPickerScreen
 import com.fastvpn.app.ui.BrowserSignInScreen
 import com.fastvpn.app.ui.DeviceEffects
@@ -71,7 +72,7 @@ import com.fastvpn.app.ui.SignInScreen
 // Depth decides the slide direction between screens.
 private enum class Screen(val depth: Int) {
     ONBOARDING(0), HOME(1), SERVERS(2), SETTINGS(2), SIGN_IN(3), APPS(3), SHARE(3), ABOUT(3), BROWSER_SIGN_IN(4),
-    XRAY(3), TOR(3), PSIPHON(3), DNSTT(3), SSH(3), DIRECT(3)
+    XRAY(3), TOR(3), PSIPHON(3), DNSTT(3), SSH(3), DIRECT(3), CLEAN_IP(4)
 }
 
 class MainActivity : ComponentActivity() {
@@ -218,6 +219,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
                 signInFrom
             }
             Screen.APPS, Screen.SHARE, Screen.ABOUT -> Screen.SETTINGS
+            Screen.CLEAN_IP -> Screen.XRAY
             Screen.XRAY, Screen.TOR, Screen.PSIPHON, Screen.DNSTT, Screen.SSH, Screen.DIRECT -> modeFrom
             else -> Screen.HOME
         }
@@ -308,7 +310,8 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
                 },
             )
 
-            Screen.XRAY -> XrayScreen(vm = vm, onBack = ::back)
+            Screen.XRAY -> XrayScreen(vm = vm, onBack = ::back, onCleanIp = { screen = Screen.CLEAN_IP })
+            Screen.CLEAN_IP -> CleanIpScreen(vm = vm, onBack = ::back)
             Screen.TOR -> TorScreen(vm = vm, onBack = ::back)
             Screen.PSIPHON -> PsiphonScreen(vm = vm, onBack = ::back)
             Screen.DNSTT -> DnsttScreen(vm = vm, onBack = ::back)

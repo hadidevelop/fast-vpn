@@ -861,6 +861,94 @@ object EngineCore {
             }
         }
 
+    // The clean Cloudflare IP scan (POST /api/mobile/cfscan, core
+    // cfscan): NDJSON, {type: start, total, sni, ports}, {type: ip, result}
+    // per working address, {type: progress} a few times a second, last
+    // {type: result, results}. The core probes directly (it runs outside
+    // the VPN), so this works with the VPN on or off. Cancelling closes the
+    // connection, which stops the scan. onEvent runs on the IO thread.
+    suspend fun cfScanStream(
+        link: String, ports: List<Int>, ipv6: Boolean, limit: Int, onEvent: (CfScanEvent) -> Unit,
+    ): List<CleanIp> = withContext(Dispatchers.IO) {
+        if (base.isEmpty()) throw EngineException("Engine core is not running")
+        val c = URL("$base/api/mobile/cfscan").openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        val closer = onCancel { c.disconnect() }
+        try {
+            c.requestMethod = "POST"
+            c.connectTimeout = 5_000
+            // Progress comes every 300 ms while probes finish (each within
+            // 2.5 s): silence this long means the core is stuck.
+            c.readTimeout = 60_000
+            c.setRequestProperty("X-Local-Token", token)
+            c.setRequestProperty("Accept", "application/x-ndjson, application/json")
+            c.setRequestProperty("Content-Type", "application/json")
+            c.doOutput = true
+            val body = JSONObject().put("ports", JSONArray(ports)).put("ipv6", ipv6).put("limit", limit)
+            if (link.isNotEmpty()) body.put("link", link)
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            if (code >= 400) {
+                val text = c.errorStream?.use { it.readBytes().decodeToString() }.orEmpty()
+                val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
+                throw EngineException(msg.ifBlank { "HTTP $code" }, code)
+            }
+            var result: List<CleanIp>? = null
+            BufferedReader(InputStreamReader(c.inputStream, Charsets.UTF_8)).use { r ->
+                while (true) {
+                    ensureActive()
+                    val line = r.readLine() ?: break
+                    if (line.isBlank()) continue
+                    val j = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                    when (j.optString("type")) {
+                        "start" -> {
+                            val a = j.optJSONArray("ports") ?: JSONArray()
+                            onEvent(CfScanEvent.Start(j.optInt("total"), j.optString("sni"), (0 until a.length()).map { a.optInt(it) }))
+                        }
+                        "ip" -> j.optJSONObject("result")?.let { onEvent(CfScanEvent.Found(cleanIp(it))) }
+                        "progress" -> onEvent(CfScanEvent.Progress(CfProgress(j.optInt("done"), j.optInt("ok"), j.optInt("total"))))
+                        "result" -> {
+                            val a = j.optJSONArray("results") ?: JSONArray()
+                            val list = (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::cleanIp) }
+                            result = list
+                            onEvent(CfScanEvent.Done(list))
+                        }
+                        "error" -> throw EngineException(j.optString("error").ifBlank { "scan failed" })
+                    }
+                }
+            }
+            ensureActive()
+            result ?: throw EngineException("scan ended without a result")
+        } finally {
+            closer.dispose()
+            c.disconnect()
+        }
+    }
+
+    private fun cleanIp(o: JSONObject) = CleanIp(
+        o.optString("ip"), o.optInt("port"), o.optLong("ms", -1), o.optLong("tcp_ms"), o.optLong("tls_ms"), o.optString("colo"),
+    )
+
+    // Which configs a clean IP can carry.
+    suspend fun cfInspect(configs: List<XrayConfig>): List<CdnTarget> {
+        if (configs.isEmpty()) return emptyList()
+        val j = JSONObject(api("POST", "/api/mobile/cfscan/inspect", JSONObject().put("links", JSONArray(configs.map { it.link }))))
+        val a = j.optJSONArray("configs") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            val cfg = configs.getOrNull(o.optInt("index", -1)) ?: return@mapNotNull null
+            if (!o.optBoolean("ok")) null else CdnTarget(cfg.link, cfg.name, o.optString("sni"), o.optInt("port"))
+        }
+    }
+
+    // Copies of link through each address, SNI and Host kept.
+    suspend fun cfApply(link: String, ips: List<CleanIp>): List<String> {
+        val arr = JSONArray()
+        ips.forEach { arr.put(JSONObject().put("ip", it.ip).put("port", it.port)) }
+        val j = JSONObject(api("POST", "/api/mobile/cfscan/apply", JSONObject().put("link", link).put("ips", arr)))
+        val a = j.optJSONArray("links") ?: JSONArray()
+        return (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
+    }
+
     // Bridges from Tor's distribution for Iran; the number now kept.
     suspend fun torFetchBridges(): Pair<Int, String> {
         val j = JSONObject(api("POST", "/api/mobile/tor/bridges", JSONObject().put("country", "ir"), timeoutMs = 90_000))

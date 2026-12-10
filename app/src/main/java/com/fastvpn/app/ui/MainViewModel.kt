@@ -164,6 +164,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // The stream modes (ModesState.kt).
     internal val modesState = ModesState()
+    // The clean Cloudflare IP scan (CleanIpState.kt).
+    internal val cleanIp = CleanIpState()
 
     private val _signIn = MutableStateFlow<SignInUi>(SignInUi.Idle)
     val signIn: StateFlow<SignInUi> = _signIn
@@ -321,6 +323,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO + NonCancellable) {
                         if (settings.value.ipCheck != IpCheck.OFF) {
                             ExitCache.put(app, name, ExitCache.Entry(ready.ip, ready.country, ready.city, ready.source, System.currentTimeMillis(), ready.org, ready.asn))
+                            com.fastvpn.app.WidgetSync.changed(app)
                         }
                     }
                 }

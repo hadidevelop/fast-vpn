@@ -497,4 +497,36 @@
     <string name="usage_month">This month, through the VPN</string>
     <string name="usage_value">Down %1$s · Up %2$s</string>
     <string name="usage_reset">Reset</string>
+    <!-- 3.11.0: home-screen widget and clean Cloudflare IP scanner -->
+    <string name="widget_description">Connection state, mode and exit country, with a connect button</string>
+    <string name="widget_connect">Connect</string>
+    <string name="widget_disconnect">Disconnect</string>
+    <string name="cleanip_section">Clean Cloudflare IP</string>
+    <string name="cleanip_title">Clean IP scanner</string>
+    <string name="cleanip_entry_hint">Find Cloudflare IPs your network reaches and put them on a CDN config</string>
+    <string name="cleanip_about">Tests Cloudflare IPs directly from your own network, with the chosen config\'s SNI and port. One tap adds a copy of the config through a faster IP (SNI and Host stay the same). The scan goes on when you leave this screen.</string>
+    <string name="cleanip_vpn_on">The VPN is on: the scan does not go through the tunnel, it measures the phone\'s own network.</string>
+    <string name="cleanip_config">CDN config</string>
+    <string name="cleanip_pick">Choose a config</string>
+    <string name="cleanip_no_cdn">No CDN config</string>
+    <string name="cleanip_no_cdn_hint">Only VLESS/VMess/Trojan over ws, grpc, httpupgrade or xhttp behind Cloudflare. Without one, the scan uses Cloudflare\'s own name on port 443.</string>
+    <string name="cleanip_options">Scan options</string>
+    <string name="cleanip_all_ports">All Cloudflare HTTPS ports</string>
+    <string name="cleanip_all_ports_hint">443, 2053, 2083, 2087, 2096 and 8443 (slower)</string>
+    <string name="cleanip_full">Full scan</string>
+    <string name="cleanip_full_hint">One IP from every /24 network (about 6000). The quick scan tries about 1500.</string>
+    <string name="cleanip_ipv6">Include IPv6</string>
+    <string name="cleanip_ipv6_hint">Only if your network has IPv6</string>
+    <string name="cleanip_start">Start scan</string>
+    <string name="cleanip_stop">Stop (%1$d of %2$d)</string>
+    <string name="cleanip_progress">%1$d of %2$d tried, %3$d working</string>
+    <string name="cleanip_results">Working IPs (%1$d)</string>
+    <string name="cleanip_apply_best">Add the %1$d fastest to the config</string>
+    <string name="cleanip_apply_picked">Add %1$d chosen to the config</string>
+    <string name="cleanip_apply_needs_config">A CDN config is needed to make configs. You can copy the IPs.</string>
+    <string name="cleanip_copy">Copy</string>
+    <string name="cleanip_copied">IPs copied</string>
+    <string name="cleanip_added">%1$d configs with a clean IP added to the Xray list</string>
+    <string name="cleanip_already">These configs are already in the list</string>
+    <string name="cleanip_none">No working IP found. Try a full scan or other ports.</string>
 </resources>

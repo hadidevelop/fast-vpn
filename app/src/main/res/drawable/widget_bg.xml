@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home-screen widget's card (dark in every theme, like the app's
+     connect screen, so the flag and the white text always read). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#F00A0920" />
+    <corners android:radius="20dp" />
+</shape>

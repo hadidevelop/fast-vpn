@@ -99,7 +99,7 @@ private fun Muted(text: String) {
 // a subscription can bring hundreds of configs, and only the rows on screen
 // are composed (and only their spinners run) on a slow phone.
 @Composable
-fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
+fun XrayScreen(vm: MainViewModel, onBack: () -> Unit, onCleanIp: () -> Unit = {}) {
     val context = LocalContext.current
     val s by vm.settings.collectAsStateWithLifecycle()
     val results by vm.modesState.results.collectAsStateWithLifecycle()
@@ -244,6 +244,11 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
                             FragmentChoice(s.fragmentB) { vm.setFragmentB(it) }
                         }
                     }
+                }
+
+                SectionTitle(stringResource(R.string.cleanip_section))
+                Card {
+                    Row2(Ic.speed, stringResource(R.string.cleanip_title), stringResource(R.string.cleanip_entry_hint), onClick = onCleanIp)
                 }
 
                 SectionTitle(stringResource(R.string.xray_configs, s.xrayConfigs.size))

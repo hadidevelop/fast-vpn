@@ -509,4 +509,37 @@
     <string name="usage_month">این ماه، از راه VPN</string>
     <string name="usage_value">دانلود %1$s · آپلود %2$s</string>
     <string name="usage_reset">صفر کردن</string>
+    <!-- 3.11.0: home-screen widget and clean Cloudflare IP scanner -->
+    <string name="widget_label" translatable="false">Fast VPN</string>
+    <string name="widget_description">وضعیت اتصال، حالت و کشور خروجی با دکمهٔ اتصال</string>
+    <string name="widget_connect">اتصال</string>
+    <string name="widget_disconnect">قطع اتصال</string>
+    <string name="cleanip_section">آی‌پی تمیز کلودفلر</string>
+    <string name="cleanip_title">اسکنر آی‌پی تمیز</string>
+    <string name="cleanip_entry_hint">آی‌پی‌های کلودفلر که از اینترنت شما باز هستند را پیدا کنید و روی کانفیگ CDN بگذارید</string>
+    <string name="cleanip_about">آی‌پی‌های کلودفلر را با SNI و پورت کانفیگ انتخابی، مستقیم از اینترنت خودتان امتحان می‌کند. با یک لمس، از کانفیگ یک نسخه با آی‌پی سریع‌تر ساخته می‌شود (SNI و Host همان می‌ماند). با رفتن از این صفحه اسکن ادامه دارد.</string>
+    <string name="cleanip_vpn_on">VPN روشن است: اسکن از تونل رد نمی‌شود و اینترنت خود گوشی را می‌سنجد.</string>
+    <string name="cleanip_config">کانفیگ CDN</string>
+    <string name="cleanip_pick">یک کانفیگ انتخاب کنید</string>
+    <string name="cleanip_no_cdn">کانفیگ CDN ندارید</string>
+    <string name="cleanip_no_cdn_hint">فقط VLESS/VMess/Trojan با ws، grpc، httpupgrade یا xhttp پشت کلودفلر. بدون آن، اسکن با نام خود کلودفلر روی پورت ۴۴۳ انجام می‌شود.</string>
+    <string name="cleanip_options">تنظیمات اسکن</string>
+    <string name="cleanip_all_ports">همهٔ پورت‌های HTTPS کلودفلر</string>
+    <string name="cleanip_all_ports_hint">۴۴۳، ۲۰۵۳، ۲۰۸۳، ۲۰۸۷، ۲۰۹۶ و ۸۴۴۳ (کندتر)</string>
+    <string name="cleanip_full">اسکن کامل</string>
+    <string name="cleanip_full_hint">یک آی‌پی از هر شبکهٔ ‎/24‎ (حدود ۶۰۰۰). اسکن سریع حدود ۱۵۰۰ تا را امتحان می‌کند.</string>
+    <string name="cleanip_ipv6">IPv6 هم</string>
+    <string name="cleanip_ipv6_hint">فقط اگر اینترنت شما IPv6 دارد</string>
+    <string name="cleanip_start">شروع اسکن</string>
+    <string name="cleanip_stop">توقف (%1$d از %2$d)</string>
+    <string name="cleanip_progress">%1$d از %2$d امتحان شد، %3$d سالم</string>
+    <string name="cleanip_results">آی‌پی‌های سالم (%1$d)</string>
+    <string name="cleanip_apply_best">افزودن %1$d آی‌پی سریع‌تر به کانفیگ</string>
+    <string name="cleanip_apply_picked">افزودن %1$d آی‌پی انتخابی به کانفیگ</string>
+    <string name="cleanip_apply_needs_config">برای ساختن کانفیگ، یک کانفیگ CDN لازم است. آی‌پی‌ها را می‌توانید کپی کنید.</string>
+    <string name="cleanip_copy">کپی</string>
+    <string name="cleanip_copied">آی‌پی‌ها کپی شد</string>
+    <string name="cleanip_added">%1$d کانفیگ با آی‌پی تمیز به فهرست Xray اضافه شد</string>
+    <string name="cleanip_already">این کانفیگ‌ها از قبل در فهرست هستند</string>
+    <string name="cleanip_none">هیچ آی‌پی سالمی پیدا نشد. اسکن کامل یا پورت‌های دیگر را امتحان کنید.</string>
 </resources>
