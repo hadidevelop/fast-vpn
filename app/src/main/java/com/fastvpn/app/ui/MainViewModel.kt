@@ -444,7 +444,16 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 _accounts.value = it
                 _accountsLoaded.value = true
             }
-            runCatching { EngineCore.locations() }.onSuccess { _locations.value = it }
+            runCatching { EngineCore.locations() }.onSuccess { fresh ->
+                // A ping still running (the screen was left and opened
+                // again): the figures it already streamed are kept.
+                if (_pinging.value) {
+                    val now = _locations.value.associateBy { it.code.uppercase() }
+                    _locations.value = fresh.map { l -> now[l.code.uppercase()]?.let { l.copy(ping = it.ping) } ?: l }
+                } else {
+                    _locations.value = fresh
+                }
+            }
         }
     }
 
@@ -600,11 +609,17 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // The ping the user started from the locations list. It runs in the
+    // ViewModel, so leaving the screen (or going to another tab) does not
+    // stop it: the list keeps filling and shows where it got to on return.
+    private var pingJob: Job? = null
+
     // Measures every location's real delay; with pick, takes the fastest
-    // (keeping the Fastest choice as it is).
+    // (keeping the Fastest choice as it is). A ping already running is left
+    // alone (never two at once).
     fun pingLocations(pick: Boolean = false) {
-        if (_pinging.value) return
-        viewModelScope.launch {
+        if (_pinging.value || pingJob?.isActive == true) return
+        pingJob = viewModelScope.launch {
             try {
                 val list = measureLocations()
                 if (pick) {
@@ -617,6 +632,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 sayError(e)
             }
         }
+    }
+
+    // Stop on the locations list: ends the running ping (or the fastest
+    // being looked for before connecting); the figures that came stay.
+    fun cancelPing() {
+        pingJob?.cancel()
+        pingJob = null
+        if (findJob?.isActive == true) cancelFinding()
     }
 
     // Puts one measured location in the list in place, keeping its names.
@@ -633,21 +656,32 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // WARP
 
+    // The WARP endpoint scan, in the ViewModel like the pings: leaving the
+    // screen does not stop it; Stop does.
+    private var scanJob: Job? = null
+
     fun scanWarp(pick: Boolean = false) {
-        if (_scanning.value) return
-        viewModelScope.launch {
-            _scanning.value = true
+        if (_scanning.value || scanJob?.isActive == true) return
+        _scanning.value = true
+        scanJob = viewModelScope.launch {
             try {
                 val list = EngineCore.warpScan()
                 _warpEndpoints.value = list
                 if (list.none { it.ping > 0 }) say(R.string.warp_no_answer)
                 else if (pick) pickWarpEndpoint("")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 sayError(e)
             } finally {
                 _scanning.value = false
             }
         }
+    }
+
+    fun cancelWarpScan() {
+        scanJob?.cancel()
+        scanJob = null
     }
 
     fun pickWarpEndpoint(endpoint: String) {

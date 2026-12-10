@@ -253,7 +253,7 @@ fun MainViewModel.refreshXraySubs() {
 // Measures every config's real delay; each row gets its figure as the core
 // streams it. A ping already running is left alone.
 fun MainViewModel.pingXray() {
-    if (modesState._xrayPinging.value) return
+    if (modesState._xrayPinging.value || modesState.xrayPingJob?.isActive == true) return
     val list = settings.value.xrayConfigs
     if (list.isEmpty()) return
     val links = list.map { it.link }
@@ -287,8 +287,8 @@ fun MainViewModel.pingXray() {
     }
 }
 
-// Stops the running ping (the screen was left, or the user pressed Stop);
-// the figures that came stay.
+// Stops the running ping (the user pressed Stop, or a new run replaces it);
+// leaving the screen does not. The figures that came stay.
 fun MainViewModel.cancelXrayPing() {
     modesState.xrayPingJob?.cancel()
     modesState.xrayPingJob = null

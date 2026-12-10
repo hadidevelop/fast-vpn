@@ -88,7 +88,11 @@ fun ServersScreen(vm: MainViewModel, onBack: () -> Unit, onSignIn: () -> Unit) {
                 if (masque) {
                     // Nothing to scan: the core scans MASQUE gateways when it connects.
                 } else if (busy) {
-                    CircularProgressIndicator(Modifier.padding(11.dp).size(18.dp), strokeWidth = 2.dp)
+                    // Stop: the only thing that ends a ping or scan (leaving
+                    // the screen lets it run on).
+                    IconButton(onClick = { if (firefox) vm.cancelPing() else vm.cancelWarpScan() }) {
+                        Sym(Ic.close, description = stringResource(R.string.ping_stop))
+                    }
                 } else {
                     IconButton(onClick = { if (firefox) vm.pingLocations() else vm.scanWarp() }) {
                         Sym(Ic.refresh, description = stringResource(if (firefox) R.string.test_ping else R.string.warp_scan))
@@ -243,8 +247,14 @@ private fun WarpList(vm: MainViewModel, selected: String) {
             }
             if (endpoints.isEmpty()) {
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { vm.scanWarp() }, enabled = !scanning, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(if (scanning) R.string.testing else R.string.warp_scan))
+                if (scanning) {
+                    androidx.compose.material3.OutlinedButton(onClick = { vm.cancelWarpScan() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.ping_stop))
+                    }
+                } else {
+                    Button(onClick = { vm.scanWarp() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.warp_scan))
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))

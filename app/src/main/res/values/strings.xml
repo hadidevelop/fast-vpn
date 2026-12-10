@@ -65,6 +65,7 @@
     <string name="search">جستجو…</string>
     <string name="test_ping">تست پینگ</string>
     <string name="testing">در حال تست…</string>
+    <string name="ping_stop">توقف تست</string>
     <string name="ping_failed">ناموفق</string>
     <string name="ping_needs_connection">پینگ هر مکان از مسیر واقعی آن اندازه گرفته می‌شود؛ اول وصل شوید.</string>
     <string name="city_country">%1$s، %2$s</string>

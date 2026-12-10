@@ -32,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -127,13 +126,17 @@ fun XrayScreen(vm: MainViewModel, onBack: () -> Unit) {
     var autoPinged by rememberSaveable { mutableStateOf(false) }
     val hasConfigs = s.xrayConfigs.isNotEmpty()
     LaunchedEffect(busy, hasConfigs) {
-        if (!autoPinged && !busy && hasConfigs && results.isEmpty()) {
+        // Coming back while a ping still runs: it is shown as it is, never
+        // started a second time (pingXray also refuses a second run).
+        if (!autoPinged && !busy && !pinging && hasConfigs && results.isEmpty()) {
             autoPinged = true
             vm.pingXray()
         }
     }
-    // Leaving the screen stops the ping and its Xrays.
-    DisposableEffect(Unit) { onDispose { vm.cancelXrayPing() } }
+    // Leaving the screen does not stop the ping: it runs on in the
+    // ViewModel (only its figures are kept, nothing is drawn while away),
+    // and the list shows where it got to, sorted, when the user is back.
+    // Only Stop, or a new ping, ends it.
 
     // The list sorts itself as each figure comes in: working ones on top,
     // fastest first, then the ones not measured yet, failed ones last. The
