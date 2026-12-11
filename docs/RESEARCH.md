@@ -23,6 +23,27 @@ Against full shutdowns or mobile whitelists (international link cut), no
 protocol helps; only DNS tunnels through the operator's own resolvers were
 reported to pass at times.
 
+## From the Project XHTTP group (messages of 2 to 11 December 2026)
+
+- VLESS + XHTTP + Reality (modes auto and packet-up, fp=chrome) is the most
+  recommended self-hosted setup; plain TCP Reality gets dropped by DPI on some
+  links (TCI/Mokhaberat), XHTTP or gRPC Reality do not.
+- Many shared links carry XHTTP `extra` (xPaddingBytes "100-1000", mode);
+  3.12.0 reads it.
+- XHTTP behind CDNs other than Cloudflare (BunnyCDN b-cdn.net, Gcore) and with
+  pinned certificates (pcs=) appear often.
+- WARP over MASQUE (h2) with SNI chatgpt.com was the popular free route; by
+  9 to 10 December users report that name blocked and MASQUE slower, and change
+  the SNI (Google-hosted names reported working). Fast VPN's MASQUE SNI is a
+  setting, and Auto tries several names.
+- Chains people use: WARP then Psiphon (exit outside sanctions), MASQUE then a
+  small SOCKS abroad then MASQUE again. Both are possible with the 3.12 chain
+  builder (the SOCKS step as an Xray socks:// config).
+- UDP noise (finalmask) on mKCP/XHTTP configs and TLS fragment + fingerprint
+  settings are traded as working values; Fast VPN's fragment variants A/B come
+  from the same Serverless-for-Iran values.
+- AM Tunnel's Fast DNS mode is reported working on MCI (Hamrah-e Aval).
+
 ## Connect with one IP (AM Tunnel)
 
 AM Tunnel (APNA Tunnel, Pakistan; Play IDs app.vpn.amtunnellite and
@@ -52,7 +73,7 @@ outbound (2026), Hiddify's. Fast VPN uses its own Go client
 ## Sources
 
 - Project X channel: https://t.me/s/projectXtls (posts 1464, 1616, 2072, 2729, 3069)
-- Iranian Xray group (preview not public): https://t.me/projectXhttp, summary at https://chatcrawler.app/v/projectXhttp
+- Iranian Xray group: https://t.me/projectXhttp (read in Telegram Web on 11 Dec 2026; the public preview is off)
 - Serverless for Iran: https://github.com/XTLS/Xray-examples/blob/main/Serverless-for-Iran/README.md
 - Patt's channel summary: https://list.tg/fa/channel/patt_channel_x
 - Xray WARP and MASQUE: https://xtls.github.io/en/document/level-2/warp.html

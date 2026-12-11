@@ -152,6 +152,32 @@ func TestSmokeModes(t *testing.T) {
 			check(t, s)
 		})
 	}
+	// Chains: each hop through the one before (chain.go).
+	for _, hops := range [][]string{
+		{ModeMasque, ModePsiphon},
+		{ModeMasque, ModeWarp, ModePsiphon},
+		{ModeWarp, ModeXray},
+		{ModePsiphon, ModeMasque},
+		{ModeXray, ModePsiphon},
+		{ModeDirect, ModeXray},
+	} {
+		t.Run("chain "+strings.Join(hops, " "), func(t *testing.T) {
+			var ch []chainHop
+			for _, m := range hops {
+				ch = append(ch, chainHop{Mode: m})
+			}
+			s := smokeSession(t, ModeChain)
+			r := req
+			r.Chain = &chainReq{Hops: ch}
+			start := time.Now()
+			if err := s.openStream(ModeChain, r, chainTime(ch)+20*time.Second, false); err != nil {
+				t.Fatal(err)
+			}
+			defer s.closeTunnels()
+			t.Logf("connected in %s", time.Since(start).Round(time.Second))
+			check(t, s)
+		})
+	}
 }
 
 func TestSmokeAutoOrder(t *testing.T) {
