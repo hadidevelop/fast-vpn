@@ -43,43 +43,51 @@ done
 
 check() { echo "$2  $1" | sha256sum -c --quiet - || { echo "checksum mismatch for $1" >&2; exit 1; }; }
 
-# download <url> <file> <sha256>: reuses a cached copy with the right sum,
-# otherwise retries with backoff (GitHub answers 429 when busy).
+# download <file> <sha256> <url> [mirror ...]: reuses a cached copy with the
+# right sum, otherwise tries each address in turn, retrying with backoff
+# (Maven Central and GitHub answer 429 to busy runners). Every copy is
+# checked against the sum, so a mirror cannot change what is built.
 download() {
-  local url="$1" dst="$2" sum="$3" try auth=()
+  local dst="$1" sum="$2" try url auth
+  shift 2
   if [ -f "$dst" ] && echo "$sum  $dst" | sha256sum -c --quiet - 2>/dev/null; then
     echo "cached: $(basename "$dst")"
     return 0
   fi
   rm -f "$dst"
-  case "$url" in
-    https://github.com/*|https://codeload.github.com/*|https://api.github.com/*)
-      [ -n "${GITHUB_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN") ;;
-  esac
   for try in 1 2 3 4; do
-    if curl -fsSL --connect-timeout 30 --retry 5 --retry-all-errors --retry-delay $((try * 10)) \
-        "${auth[@]}" -o "$dst.part" "$url"; then
-      if echo "$sum  $dst.part" | sha256sum -c --quiet - 2>/dev/null; then
-        mv "$dst.part" "$dst"
-        return 0
+    for url in "$@"; do
+      auth=()
+      case "$url" in
+        https://github.com/*|https://codeload.github.com/*|https://api.github.com/*)
+          # A rejected token should not block a public download.
+          [ -n "${GITHUB_TOKEN:-}" ] && [ "$try" -le 2 ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN") ;;
+      esac
+      if curl -fsSL --connect-timeout 30 --max-time 600 --retry 3 --retry-all-errors --retry-delay $((try * 10)) \
+          "${auth[@]}" -o "$dst.part" "$url"; then
+        if echo "$sum  $dst.part" | sha256sum -c --quiet - 2>/dev/null; then
+          mv "$dst.part" "$dst"
+          return 0
+        fi
+        echo "checksum mismatch for $url" >&2
       fi
-      echo "checksum mismatch for $url" >&2
       rm -f "$dst.part"
-      exit 1
-    fi
-    rm -f "$dst.part"
-    # A rejected token should not block a public download.
-    [ ${#auth[@]} -gt 0 ] && [ "$try" = 2 ] && auth=()
-    echo "download failed ($try): $url, waiting $((try * 30)) s" >&2
+      echo "download failed ($try): $url" >&2
+    done
+    echo "waiting $((try * 30)) s" >&2
     sleep $((try * 30))
   done
-  echo "could not download $url" >&2
+  echo "could not download $(basename "$dst")" >&2
   exit 1
 }
 
+# Maven Central and its mirrors (Google's copy, the Apache host name).
+MAVEN=(https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2 https://repo.maven.apache.org/maven2)
+
 fetch_tor() {
   local aar="$cache/tor-android-$TOR_VERSION.aar"
-  download "https://repo1.maven.org/maven2/info/guardianproject/tor-android/$TOR_VERSION/tor-android-$TOR_VERSION.aar" "$aar" "$TOR_SHA256"
+  local path="info/guardianproject/tor-android/$TOR_VERSION/tor-android-$TOR_VERSION.aar"
+  download "$aar" "$TOR_SHA256" "${MAVEN[@]/%//$path}"
   for abi in "${abis[@]}"; do
     mkdir -p "$out/$abi"
     unzip -p "$aar" "jni/$abi/libtor.so" > "$out/$abi/libtor.so"
@@ -90,7 +98,7 @@ fetch_tor() {
 fetch_xray() {
   for abi in "${abis[@]}"; do
     local name="${XRAY_ZIP[$abi]}" zip="$cache/xray-$XRAY_VERSION-${XRAY_ZIP[$abi]}.zip"
-    download "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$name.zip" "$zip" "${XRAY_SHA256[$abi]}"
+    download "$zip" "${XRAY_SHA256[$abi]}" "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$name.zip"
     mkdir -p "$out/$abi"
     unzip -p "$zip" xray > "$out/$abi/libxray.so"
     chmod 755 "$out/$abi/libxray.so"
@@ -102,7 +110,7 @@ build_psiphon() {
   local src="$work/psiphon"
   mkdir -p "$src"
   local tgz="$cache/psiphon-$PSIPHON_VERSION.tar.gz"
-  download "https://codeload.github.com/Psiphon-Labs/psiphon-tunnel-core/tar.gz/refs/tags/$PSIPHON_VERSION" "$tgz" "$PSIPHON_SHA256"
+  download "$tgz" "$PSIPHON_SHA256" "https://codeload.github.com/Psiphon-Labs/psiphon-tunnel-core/tar.gz/refs/tags/$PSIPHON_VERSION"
   tar xzf "$tgz" -C "$src" --strip-components=1
   local ndk="${ANDROID_NDK_HOME:-}" tc mod=-mod=mod
   [ -d "$src/vendor" ] && mod=-mod=vendor

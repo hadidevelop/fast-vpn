@@ -45,7 +45,11 @@ Status
     then up to four tries with growing waits), GitHub hosts get the workflow
     token, downloads and Android Psiphon builds kept in actions/cache and
     reused only when the checksum still matches (the 429 on "Fetch Tor and
-    Xray, build Psiphon" in run 48851419260).
+    Xray, build Psiphon" in run 48851419260). The 429 came from Maven
+    Central (tor-android aar), seen again on the first v3.12.1 tag run:
+    the aar now also comes from Google's Maven Central mirror and
+    repo.maven.apache.org, each copy checked against the same SHA-256, and
+    every curl has a time limit.
 [x] CI green on 675af6e (run 48861132373: build, smoke, android-smoke).
 [x] Per-hop Xray config: each Xray hop of a chain picks one of the saved
     configs (default: the config chosen on the Xray screen); Xray may be in
