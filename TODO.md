@@ -46,6 +46,16 @@ Status
     token, downloads and Android Psiphon builds kept in actions/cache and
     reused only when the checksum still matches (the 429 on "Fetch Tor and
     Xray, build Psiphon" in run 48851419260).
+[x] CI green on 675af6e (run 48861132373: build, smoke, android-smoke).
+[x] Per-hop Xray config: each Xray hop of a chain picks one of the saved
+    configs (default: the config chosen on the Xray screen); Xray may be in
+    a chain more than once (core hopXray, app ChainRules.alignXray/xrayFor,
+    stored in the private prefs as chain_xray). Tests: TestHopXray, ChainTest.
+[x] UDP through chains: a chain whose innermost hop is MASQUE or WARP
+    carries UDP (QUIC, games, calls) through that tunnel (chainPath.DialUDP,
+    names looked up through the tunnel). Chains ending in Xray, Psiphon,
+    Tor, dnstt, SSH or Direct stay TCP: UDP is refused and apps fall back
+    to TCP; DNS is answered by the core as before. Test: TestChainUDP.
 [ ] CI green on the latest dev commit, prerelease 2, merge to main.
 [ ] Tag v3.12.0 (publishes the release that the in-app updater offers) - left
     for the owner to decide after testing on a phone in Iran.
@@ -54,11 +64,10 @@ Not done / ideas
 ----------------
 - Not tested inside Iran. Chains were checked by unit tests only; a real
   connect of each pair needs a phone (CI smoke tests cover single modes).
-- Chains are TCP only end to end (UDP other than DNS is refused, apps fall
-  back to TCP), as the earlier stream modes.
+- Chains not ending in MASQUE or WARP are TCP only (UDP other than DNS is
+  refused, apps fall back to TCP). UDP through an Xray last hop would need
+  the SOCKS5 UDP ASSOCIATE of Xray's inbound (udp is off there now).
 - AmneziaWG and AM Tunnel's own DNS servers are not included (need servers).
-- Per-hop Xray config choice: the core accepts {"mode":"xray","xray":{"pick":...}}
-  per hop; the app always uses the chosen Xray config.
 
 Build
 -----
