@@ -34,7 +34,16 @@ Status
     through cfscan apply on the chosen CDN Xray config. Tests: IpConnectTest.
 [x] Xray links: XHTTP "extra" JSON merged into xhttpSettings (xmux etc.).
 [x] version 3.12.0 / 1017, release-notes/3.12.0.md, docs/RESEARCH.md
-[ ] CI green on dev, prerelease with armv7 APK, merge to main, tag v3.12.0
+[x] Share links: fm (finalmask), ech, pqv, vmess pcs/vcn/extra. Test: TestCurrentIranLinks.
+[x] aether:// links (AetherLink in IpConnect.kt): MASQUE/WARP + gateway + SNI +
+    transport, psiphon=chain -> chain [MASQUE, PSIPHON]. Import and IP field.
+[x] MASQUE auto SNIs: gemini.google.com, speedtest.net, tgju.org added.
+[x] Chain smoke tests on CI runner: masque>psiphon, masque>warp>psiphon,
+    warp>xray, psiphon>masque, xray>psiphon, direct>xray all PASS (run 48851419260).
+[x] Prerelease dev-3.12.0-1 (commit faa34c2) with armv7/arm64/universal APKs.
+[ ] CI green on the latest dev commit, prerelease 2, merge to main.
+[ ] Tag v3.12.0 (publishes the release that the in-app updater offers) - left
+    for the owner to decide after testing on a phone in Iran.
 
 Not done / ideas
 ----------------

@@ -21,3 +21,24 @@ class IpConnectTest {
         assertEquals(IpConnect.Kind.BAD, IpConnect.parse("").kind)
     }
 }
+
+class AetherLinkTest {
+    @Test
+    fun masqueWithPsiphon() {
+        val a = AetherLink.parse("aether://[2606:4700:103::ac41:fb0f]:443?protocol=masque&scan=ironclad&ip=v6&transport=h2&sni=chatgpt.com&psiphon=chain&psiphon_mode=auto#Aether-Psiphon")!!
+        assertEquals(ConnectionMode.MASQUE, a.mode)
+        assertEquals("[2606:4700:103::ac41:fb0f]:443", a.endpoint)
+        assertEquals("chatgpt.com", a.sni)
+        assertEquals(MasqueTransport.H2, a.transport)
+        assertEquals(true, a.psiphonChain)
+    }
+
+    @Test
+    fun noAddress() {
+        val a = AetherLink.parse("aether://?protocol=masque&scan=balanced&ip=v4&transport=h2&sni=chatgpt.com#Aether")!!
+        assertEquals("", a.endpoint)
+        assertEquals(false, a.psiphonChain)
+        assertEquals(null, AetherLink.parse("vless://x@y:1"))
+        assertEquals(null, AetherLink.parse("aether://?protocol=tor"))
+    }
+}

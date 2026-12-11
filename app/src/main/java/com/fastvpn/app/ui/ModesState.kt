@@ -19,6 +19,7 @@ import com.fastvpn.app.XrayResult
 import com.fastvpn.app.ModeRequest
 import com.fastvpn.app.CleanIp
 import com.fastvpn.app.IpConnect
+import com.fastvpn.app.AetherLink
 import com.fastvpn.app.Status
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -86,6 +87,15 @@ private fun MainViewModel._say(text: String) = sayError(Exception(text))
 fun MainViewModel.importXrayText(text: String) {
     if (text.isBlank()) {
         say(R.string.xray_clipboard_empty)
+        return
+    }
+    // aether:// links set up MASQUE or WARP instead of adding a config.
+    val aether = text.lines().firstOrNull { AetherLink.isAether(it) }
+    if (aether != null) {
+        importAether(aether)
+        val rest = text.lines().filterNot { AetherLink.isAether(it) }.joinToString("\n")
+        if (rest.isBlank()) return
+        importXrayText(rest)
         return
     }
     viewModelScope.launch {
@@ -389,16 +399,46 @@ object QrCamera {
     }
 }
 
+// Applies an aether:// link: MASQUE or WARP with its gateway, name and
+// transport, Psiphon chained after it when the link asks.
+fun MainViewModel.importAether(link: String): Boolean {
+    val a = AetherLink.parse(link)
+    if (a == null) {
+        say(R.string.ipc_bad)
+        return false
+    }
+    if (a.mode == ConnectionMode.MASQUE) {
+        AppSettings.setMasqueEndpoint(a.endpoint)
+        if (a.sni.isNotEmpty()) AppSettings.setMasqueSni(a.sni)
+        a.transport?.let { AppSettings.setMasqueTransport(it) }
+    } else {
+        AppSettings.setWarpEndpoint(a.endpoint)
+    }
+    AppSettings.setMode(a.mode)
+    if (a.psiphonChain && modesState.available.value.psiphon) {
+        AppSettings.setChain(true, listOf(a.mode, ConnectionMode.PSIPHON))
+    } else {
+        AppSettings.setChain(false, settings.value.chainHops)
+    }
+    say(R.string.aether_applied)
+    VpnControl.restartIfRunning(application)
+    return true
+}
+
 // Connect with one IP (IpConnect): a MASQUE gateway or a WARP endpoint is
 // fixed and its mode chosen; any other address becomes a copy of the chosen
 // Xray config through it (SNI and Host kept), which is then chosen. A chain
 // is turned off so the address is really used.
 fun MainViewModel.connectByIp(text: String) {
-    val t = IpConnect.parse(text)
     if (vpn.value.status != Status.DISCONNECTED) {
         say(R.string.mode_locked_while_on)
         return
     }
+    if (AetherLink.isAether(text)) {
+        if (importAether(text)) connect()
+        return
+    }
+    val t = IpConnect.parse(text)
     val s = settings.value
     when (t.kind) {
         IpConnect.Kind.BAD -> say(R.string.ipc_bad)

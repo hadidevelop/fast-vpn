@@ -46,12 +46,14 @@ const DefaultSNI = "chatgpt.com"
 // chatgpt.com (t.me/patt_channel_x/249), and the other OpenAI and xAI
 // names WhiteAesther's automatic SNI list starts with
 // (t.me/WhiteDNS/2367). The gateway's key is pinned, so the name is only
-// what the firewall reads.
-var AltSNIs = []string{DefaultSNI, "www.chatgpt.com", "chat.openai.com", "grok.com", OfficialSNI, "discord.com", "www.bing.com"}
+// what the firewall reads. From 2026-12-09 chatgpt.com is reported blocked
+// on some links, while names on Google's infrastructure and the ones
+// Hiddify 6 added (speedtest.net, tgju.org) pass, so those follow.
+var AltSNIs = []string{DefaultSNI, "www.chatgpt.com", "gemini.google.com", "speedtest.net", "tgju.org", "chat.openai.com", "grok.com", OfficialSNI, "discord.com", "www.bing.com"}
 
 // h2AltsV4 is how many other names HTTP/2 tries on IPv4: a blocked name
 // is refused at once, so trying a few costs little.
-const h2AltsV4 = 3
+const h2AltsV4 = 5
 
 // Options are the user's MASQUE settings.
 type Options struct {

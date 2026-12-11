@@ -2,6 +2,9 @@ package xray
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -172,5 +175,40 @@ func TestXHTTPExtra(t *testing.T) {
 	mergeXHTTPExtra(y, "not json")
 	if len(y) != 1 {
 		t.Fatalf("bad extra changed %v", y)
+	}
+}
+
+// Links as shared in Iranian channels in December 2026: XHTTP modes, PQC
+// VLESS encryption, extra, finalmask (fm), ECH and REALITY's pqv.
+func TestCurrentIranLinks(t *testing.T) {
+	fm := `{"tcp":[{"type":"merge","settings":{"times":30,"delayMs":20,"maxBytes":8192}},{"type":"fragment","settings":{"packets":"tlshello","lengths":["0","104","1"],"delays":["0"]}}]}`
+	links := map[string]string{
+		"stream-one": "vless://0b1f8a5e-1111-2222-3333-444455556666@de.example.net:443?mode=stream-one&path=%2Findex.php&security=reality&encryption=mlkem768x25519plus.native.0rtt.abc&pbk=KEY&sid=ab&fp=firefox&sni=www.nu.nl&type=xhttp&pqv=PQV#a",
+		"packet-up":  "vless://0b1f8a5e-1111-2222-3333-444455556666@x.up.railway.app:443?mode=packet-up&path=%2Fapi&security=tls&alpn=h2&extra=%7B%22xPaddingBytes%22%3A%22100-1000%22%7D&host=x.up.railway.app&type=xhttp&fp=edge#b",
+		"fm-ech":     "vless://0b1f8a5e-1111-2222-3333-444455556666@104.16.1.1:443?security=tls&type=ws&path=%2F&host=w.example.com&sni=w.example.com&fp=chrome&ech=AEX%2Bconfig&fm=" + url.QueryEscape(fm) + "#c",
+	}
+	for name, l := range links {
+		c, err := Parse(l)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		raw, _ := json.Marshal(c.Outbound)
+		s := string(raw)
+		switch name {
+		case "stream-one":
+			for _, want := range []string{`"mode":"stream-one"`, `mlkem768x25519plus.native.0rtt.abc`, `"fingerprint":"firefox"`, `"mldsa65Verify":"PQV"`} {
+				if !strings.Contains(s, want) {
+					t.Fatalf("%s: no %s in %s", name, want, s)
+				}
+			}
+		case "packet-up":
+			if !strings.Contains(s, `"xPaddingBytes":"100-1000"`) || !strings.Contains(s, `"mode":"packet-up"`) {
+				t.Fatalf("%s: %s", name, s)
+			}
+		case "fm-ech":
+			if !strings.Contains(s, `"echConfigList":"AEX+config"`) || !strings.Contains(s, `"maxBytes":8192`) {
+				t.Fatalf("%s: %s", name, s)
+			}
+		}
 	}
 }

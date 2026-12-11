@@ -48,7 +48,8 @@ func TestAttemptsOrder(t *testing.T) {
 	// name on IPv4.
 	got := Attempts(Options{Transport: TransportAuto, SNI: "chatgpt.com", PreferIPv6: true, Iran: true})
 	want := []string{
-		"h2/v6/chatgpt.com", "h2/v4/chatgpt.com", "h2/v4/www.chatgpt.com", "h2/v4/chat.openai.com", "h2/v4/grok.com",
+		"h2/v6/chatgpt.com", "h2/v4/chatgpt.com", "h2/v4/www.chatgpt.com", "h2/v4/gemini.google.com", "h2/v4/speedtest.net",
+		"h2/v4/tgju.org", "h2/v4/chat.openai.com",
 		"h3/v6/chatgpt.com", "h3/v4/chatgpt.com", "h3/v4/www.chatgpt.com",
 	}
 	if len(got) != len(want) {

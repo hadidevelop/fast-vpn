@@ -537,10 +537,11 @@
     <string name="err_chain_failed">The mode chain did not connect.</string>
     <string name="mode_chain">Chain</string>
     <string name="ipc_section">Connect with one IP</string>
-    <string name="ipc_hint">Give just one IP (type it or take it from the scanners). A Cloudflare MASQUE or WARP IP connects with no server at all; any other IP is used as a clean CDN IP for the chosen Xray config, SNI and Host kept.</string>
+    <string name="ipc_hint">Give just one IP (type it or take it from the scanners). A Cloudflare MASQUE or WARP IP connects with no server at all; any other IP is used as a clean CDN IP for the chosen Xray config, SNI and Host kept. aether:// links work here too.</string>
     <string name="ipc_connect">Connect</string>
     <string name="ipc_clear">Remove fixed IPs</string>
     <string name="ipc_bad">That is not a valid IP. Example: 162.159.198.2 or 188.114.97.3:2408</string>
     <string name="ipc_need_config">For a CDN IP, first add and choose an Xray config behind Cloudflare (ws, grpc, httpupgrade or xhttp).</string>
     <string name="ipc_cleared">MASQUE and WARP pick the best IP by themselves again.</string>
+    <string name="aether_applied">aether link applied: MASQUE or WARP with its IP and SNI, chained with Psiphon when it asks.</string>
 </resources>

@@ -550,10 +550,11 @@
     <string name="err_chain_failed">ترکیب حالت‌ها برقرار نشد.</string>
     <string name="mode_chain">ترکیب</string>
     <string name="ipc_section">اتصال با یک آی‌پی</string>
-    <string name="ipc_hint">فقط یک آی‌پی بدهید (تایپ کنید یا از اسکنرها بردارید). آی‌پی MASQUE یا WARP کلودفلر بدون هیچ سروری وصل می‌شود؛ آی‌پی دیگر به‌عنوان آی‌پی تمیز CDN روی کانفیگ Xray انتخاب‌شده می‌نشیند و SNI و Host همان می‌ماند.</string>
+    <string name="ipc_hint">فقط یک آی‌پی بدهید (تایپ کنید یا از اسکنرها بردارید). آی‌پی MASQUE یا WARP کلودفلر بدون هیچ سروری وصل می‌شود؛ آی‌پی دیگر به‌عنوان آی‌پی تمیز CDN روی کانفیگ Xray انتخاب‌شده می‌نشیند و SNI و Host همان می‌ماند. لینک aether:// هم قبول می‌شود.</string>
     <string name="ipc_connect">وصل شو</string>
     <string name="ipc_clear">برداشتن آی‌پی‌های ثابت</string>
     <string name="ipc_bad">این آی‌پی درست نیست. نمونه: 162.159.198.2 یا 188.114.97.3:2408</string>
     <string name="ipc_need_config">برای آی‌پی CDN اول یک کانفیگ Xray پشت کلودفلر (ws، grpc، httpupgrade یا xhttp) اضافه و انتخاب کنید.</string>
     <string name="ipc_cleared">MASQUE و WARP دوباره خودشان بهترین آی‌پی را پیدا می‌کنند.</string>
+    <string name="aether_applied">لینک aether اعمال شد: MASQUE یا WARP با همان آی‌پی و SNI، و در صورت خواستن، زنجیره با سایفون.</string>
 </resources>

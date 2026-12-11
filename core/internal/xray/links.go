@@ -240,8 +240,11 @@ type params struct {
 	pcs, vcn, fragment string
 	// extra is XHTTP's JSON of further settings (xmux, padding, a
 	// separate download path) as share links carry it.
-	extra    string
-	insecure bool
+	extra string
+	// ech is the TLS echConfigList, fm the finalmask JSON and pqv
+	// REALITY's mldsa65Verify, as Xray's share-link standard names them.
+	ech, fm, pqv string
+	insecure     bool
 }
 
 func fromQuery(q url.Values) params {
@@ -252,6 +255,7 @@ func fromQuery(q url.Values) params {
 		headerType: q.Get("headerType"), pbk: q.Get("pbk"), sid: q.Get("sid"),
 		spx: q.Get("spx"), flow: q.Get("flow"),
 		pcs: q.Get("pcs"), vcn: q.Get("vcn"), fragment: q.Get("fragment"), extra: q.Get("extra"),
+		ech: strings.ReplaceAll(q.Get("ech"), " ", "+"), fm: q.Get("fm"), pqv: q.Get("pqv"),
 		insecure: q.Get("allowInsecure") == "1" || q.Get("insecure") == "1",
 	}
 	if p.sni == "" {
@@ -328,18 +332,32 @@ func stream(p params, address string) (map[string]any, error) {
 		if p.alpn != "" {
 			t["alpn"] = strings.Split(p.alpn, ",")
 		}
+		if p.ech != "" {
+			t["echConfigList"] = p.ech
+		}
 		s["security"], s["tlsSettings"] = "tls", t
 	case "reality":
 		if p.pbk == "" {
 			return nil, errors.New("a REALITY link needs pbk")
 		}
 		r := map[string]any{"serverName": p.sni, "publicKey": p.pbk, "shortId": p.sid, "spiderX": p.spx, "fingerprint": orDefault(p.fp, "chrome")}
+		if p.pqv != "" {
+			r["mldsa65Verify"] = p.pqv
+		}
 		s["security"], s["realitySettings"] = "reality", r
 	default:
 		return nil, fmt.Errorf("security %q is not supported", p.security)
 	}
 	if fm := fragmentMask(p.fragment); fm != nil {
 		s["finalmask"] = map[string]any{"tcp": []any{fm}}
+	}
+	// A link's own finalmask (fm) is taken as written: fragment, noise,
+	// merge, header masks.
+	if p.fm != "" && len(p.fm) <= 32<<10 {
+		var m map[string]any
+		if json.Unmarshal([]byte(p.fm), &m) == nil && len(m) > 0 {
+			s["finalmask"] = m
+		}
 	}
 	return s, nil
 }
@@ -449,6 +467,7 @@ func parseVmess(link string) (Config, error) {
 	p := params{
 		network: strings.ToLower(str("net")), security: strings.ToLower(str("tls")), sni: str("sni"),
 		fp: str("fp"), alpn: str("alpn"), host: str("host"), path: str("path"), headerType: str("type"),
+		ech: str("ech"), fm: str("fm"), pcs: str("pcs"), vcn: str("vcn"), extra: str("extra"),
 	}
 	if p.network == "grpc" {
 		p.service = p.path
