@@ -1,4 +1,4 @@
-Fast VPN 3.12.0 (versionCode 1017) - work log
+Fast VPN 3.12.1 (versionCode 1018) - work log
 ================================================
 
 Branch: dev. main stays at the last clean release (3.11.0) until dev builds clean in CI.
@@ -56,9 +56,19 @@ Status
     names looked up through the tunnel). Chains ending in Xray, Psiphon,
     Tor, dnstt, SSH or Direct stay TCP: UDP is refused and apps fall back
     to TCP; DNS is answered by the core as before. Test: TestChainUDP.
-[ ] CI green on the latest dev commit, prerelease 2, merge to main.
-[ ] Tag v3.12.0 (publishes the release that the in-app updater offers) - left
-    for the owner to decide after testing on a phone in Iran.
+[x] AmneziaWG (core/internal/awg on amneziawg-go v0.2.19, MIT): its own mode
+    (stream mode in the core, UDP carried) and a chain hop (first, or right
+    after MASQUE or WARP). Imports the standard .conf: Jc, Jmin, Jmax, S1,
+    S2, H1-H4, also S3, S4, I1-I5 of AWG 1.5; plain WireGuard works too.
+    Server name looked up through the previous hop inside a chain.
+    Tests: internal/awg (parse, in-process server handshake and TCP echo
+    with junk/padding/headers), TestChainAwgRules, AwgConfTest.
+[x] Version 3.12.1 (1018): items above changed after the 3.12.0 prerelease
+    (dev-3.12.0-1, 1017), so the release gets a higher versionCode and
+    upgrades both 3.11 and the prerelease. release-notes/3.12.1.md.
+[x] CI green on bc9e218 (run 48863938730: build with lint and unit tests,
+    smoke, android-smoke).
+[x] dev merged into main (fast-forward), tag v3.12.1 publishes the release.
 
 Not done / ideas
 ----------------
@@ -67,7 +77,13 @@ Not done / ideas
 - Chains not ending in MASQUE or WARP are TCP only (UDP other than DNS is
   refused, apps fall back to TCP). UDP through an Xray last hop would need
   the SOCKS5 UDP ASSOCIATE of Xray's inbound (udp is off there now).
-- AmneziaWG and AM Tunnel's own DNS servers are not included (need servers).
+- AM Tunnel's own DNS tunnel servers (SuperDNS, FastDNS, PDOQ) are closed
+  source and run by its developer; not reusable, skipped. Fast VPN's DNS
+  tunnel needs the user's own dnstt server.
+- AmneziaWG is not in Auto (it needs the user's own server); Suggest offers
+  it after a failure when a config is saved.
+- AmneziaWG 2.0 (amneziawg-go v3, H1-H4 ranges) not used yet: v0.2.19 keeps
+  the dependency set small.
 
 Build
 -----
