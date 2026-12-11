@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.AppSettings
 import com.fastvpn.app.Config
 import com.fastvpn.app.ChainRules
+import com.fastvpn.app.AwgConf
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.XrayConfig
 import com.fastvpn.app.IpCheck
@@ -215,6 +216,7 @@ fun SettingsScreen(
             if (avail.tor) NavRow(Ic.lock, stringResource(R.string.mode_tor), stringResource(R.string.tor_bridges)) { onMode(ConnectionMode.TOR) }
             NavRow(Ic.signal, stringResource(R.string.mode_dnstt), if (s.dnsttConfigured) s.dnsttDomain else stringResource(R.string.not_set_up)) { onMode(ConnectionMode.DNSTT) }
             NavRow(Ic.key, stringResource(R.string.mode_own_server), if (s.sshConfigured) s.sshHost else stringResource(R.string.not_set_up)) { onMode(ConnectionMode.SSH) }
+            NavRow(Ic.shieldLock, stringResource(R.string.mode_awg), AwgConf.parse(s.awgConf)?.endpoint ?: stringResource(R.string.not_set_up)) { onMode(ConnectionMode.AWG) }
             if (avail.xray) NavRow(Ic.bolt, stringResource(R.string.mode_direct), stringResource(R.string.direct_card)) { onMode(ConnectionMode.DIRECT) }
         }
 
@@ -255,6 +257,7 @@ fun SettingsScreen(
                     ConnectionMode.TOR -> avail.tor
                     ConnectionMode.DNSTT -> s.dnsttConfigured
                     ConnectionMode.SSH -> s.sshConfigured
+                    ConnectionMode.AWG -> s.awgConfigured
                     else -> true
                 }
             }

@@ -427,7 +427,7 @@
     <string name="chain_hint">Use several modes in a row; each one reaches its server through the one before it. A single mode stays the default, since every hop adds delay.</string>
     <string name="chain_inner">In order, from the outermost to the innermost</string>
     <string name="chain_outer">Add the next mode</string>
-    <string name="chain_note">Each mode once, except Xray, which can come again with another config. Direct only first. WARP (WireGuard) only first or right after MASQUE, since it needs UDP. DNS after another mode only with DoH or DoT. Xray after another mode works with TCP transports only (TCP, WS, gRPC, XHTTP). Firefox needs an account.</string>
+    <string name="chain_note">Each mode once, except Xray, which can come again with another config. Direct only first. WARP (WireGuard) only first or right after MASQUE, since it needs UDP. AmneziaWG only first or right after MASQUE or WARP. DNS after another mode only with DoH or DoT. Xray after another mode works with TCP transports only (TCP, WS, gRPC, XHTTP). Firefox needs an account.</string>
 
     <!-- 3.9.1: the network of the address on Home (Iran: the operator, never a city) -->
     <string name="op_mci">Hamrah-e Avval (MCI)</string>
@@ -547,4 +547,17 @@
     <string name="ipc_need_config">For a CDN IP, first add and choose an Xray config behind Cloudflare (ws, grpc, httpupgrade or xhttp).</string>
     <string name="ipc_cleared">MASQUE and WARP pick the best IP by themselves again.</string>
     <string name="aether_applied">aether link applied: MASQUE or WARP with its IP and SNI, chained with Psiphon when it asks.</string>
+    <string name="mode_awg">AmneziaWG</string>
+    <string name="awg_hint">Your own AmneziaWG server: open its .conf file or paste the text. Jc, Jmin, Jmax, S1, S2 and H1 to H4 are used as they are.</string>
+    <string name="awg_config">Configuration</string>
+    <string name="awg_paste">.conf text</string>
+    <string name="awg_server">Server: %1$s</string>
+    <string name="awg_plain">plain WireGuard, no obfuscation</string>
+    <string name="awg_open_file">Open file</string>
+    <string name="awg_bad_conf">This is not a usable AmneziaWG config (PrivateKey, Address, PublicKey and Endpoint are needed).</string>
+    <string name="awg_limits">AmneziaWG runs over UDP; where UDP is cut it does not connect. In a chain it can only be first, or right after MASQUE or WARP.</string>
+    <string name="awg_use">Use AmneziaWG</string>
+    <string name="awg_set_up_first">Add an AmneziaWG config first.</string>
+    <string name="err_awg_not_set">AmneziaWG is not set up.</string>
+    <string name="err_awg_failed">AmneziaWG did not connect.</string>
 </resources>

@@ -9,9 +9,11 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/armanlife/arman-vpn-client/core/internal/awg"
 	"github.com/armanlife/arman-vpn-client/core/internal/dnstt"
 	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/masque"
@@ -34,6 +36,7 @@ const (
 	ModePsiphon = "psiphon"
 	ModeDnstt   = "dnstt"
 	ModeSSH     = "ssh"
+	ModeAwg     = "awg"
 	// ModeDirect has no server: Xray sends each connection straight out
 	// with its TLS ClientHello fragmented and names resolved over HTTPS
 	// (xray.DirectConfig; t.me/patt_channel_x/226). The phone keeps its
@@ -43,7 +46,7 @@ const (
 
 func streamMode(m string) bool {
 	switch m {
-	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect, ModeChain:
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect, ModeAwg, ModeChain:
 		return true
 	}
 	return false
@@ -90,6 +93,7 @@ const (
 	dnsttTime        = 45 * time.Second
 	directTime       = 30 * time.Second
 	sshTime          = 40 * time.Second
+	awgTime          = 30 * time.Second
 	autoXrayTime     = 45 * time.Second
 	autoPsiphonTime  = 75 * time.Second
 	autoTorMasque    = 90 * time.Second
@@ -443,6 +447,12 @@ func (s *vpnSession) openStream(mode string, req tunRequest, limit time.Duration
 				return nil, errors.New("SSH is not set up")
 			}
 			return openSSH(ctx, *req.SSH)
+		case ModeAwg:
+			c, err := req.Awg.config()
+			if err != nil {
+				return nil, err
+			}
+			return openAwg(ctx, c, nil)
 		}
 		return nil, fmt.Errorf("unknown mode %s", mode)
 	}
@@ -549,4 +559,104 @@ func pathClient() *http.Client {
 		}
 	}
 	return &http.Client{Transport: tr, Timeout: 60 * time.Second}
+}
+
+// awgReq is the AmneziaWG config the app sends: the .conf as imported.
+type awgReq struct {
+	Conf string `json:"conf"`
+}
+
+func (r *awgReq) config() (*awg.Config, error) {
+	if r == nil || strings.TrimSpace(r.Conf) == "" {
+		return nil, errors.New("AmneziaWG is not set up")
+	}
+	c, err := awg.Parse(r.Conf)
+	if err != nil {
+		return nil, fmt.Errorf("AmneziaWG config: %w", err)
+	}
+	return c, nil
+}
+
+// awgPath is a connected AmneziaWG tunnel used as a stream mode: names are
+// looked up through the tunnel (as in chains), and UDP goes through too.
+type awgPath struct{ t *awg.Tunnel }
+
+func (p *awgPath) Dial(ctx context.Context, t string) (net.Conn, error) {
+	return tunnelDial(ctx, p.t, t)
+}
+func (p *awgPath) CarriesUDP() bool { return true }
+func (p *awgPath) DialUDP(ctx context.Context, t string) (net.Conn, error) {
+	return tunnelUDP(ctx, p.t, t)
+}
+func (p *awgPath) Close()      { p.t.Close() }
+func (p *awgPath) Via() string { return p.t.Endpoint().String() }
+
+// awgEndpoint looks up the config's server: through resolve when given
+// (inside a chain, so the phone's network does not see the name), else
+// with the system resolver.
+func awgEndpoint(ctx context.Context, c *awg.Config, r *net.Resolver) (netip.AddrPort, error) {
+	host, portText, err := net.SplitHostPort(c.Endpoint)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil || port == 0 {
+		return netip.AddrPort{}, fmt.Errorf("bad port %q", portText)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return netip.AddrPortFrom(ip.Unmap(), uint16(port)), nil
+	}
+	if r == nil {
+		r = net.DefaultResolver
+	}
+	addrs, err := r.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return netip.AddrPort{}, fmt.Errorf("AmneziaWG server %s: %w", host, err)
+	}
+	pick := netip.Addr{}
+	for _, a := range addrs {
+		if a.Unmap().Is4() {
+			pick = a.Unmap()
+			break
+		}
+	}
+	if !pick.IsValid() && len(addrs) > 0 {
+		pick = addrs[0].Unmap()
+	}
+	if !pick.IsValid() {
+		return netip.AddrPort{}, errors.New("no address for " + host)
+	}
+	return netip.AddrPortFrom(pick, uint16(port)), nil
+}
+
+// openAwg connects an AmneziaWG tunnel, over the phone's network or, with
+// over set, through another tunnel's UDP, and waits for the handshake.
+func openAwg(ctx context.Context, c *awg.Config, over *hopConn) (*awgPath, error) {
+	var r *net.Resolver
+	if over != nil {
+		r = hopResolver(over)
+	}
+	ep, err := awgEndpoint(ctx, c, r)
+	if err != nil {
+		return nil, err
+	}
+	var t *awg.Tunnel
+	if over != nil {
+		t, err = awg.OpenOver(c, ep, netstack.SmallDevice(), awg.DialUDPFunc(over.udp))
+	} else {
+		t, err = awg.Open(c, ep, netstack.SmallDevice())
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := t.WaitUp(ctx); err != nil {
+		t.Close()
+		return nil, err
+	}
+	p := &awgPath{t: t}
+	if err := checkPath(ctx, p); err != nil {
+		p.Close()
+		return nil, fmt.Errorf("AmneziaWG: %w", err)
+	}
+	return p, nil
 }

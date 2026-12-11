@@ -14,6 +14,10 @@ import java.util.concurrent.Executors
 enum class ConnectionMode {
     FIREFOX, WARP, MASQUE, AUTO, XRAY, PSIPHON, TOR, DNSTT, SSH,
 
+    // AmneziaWG with the user's own .conf (core ModeAwg); runs as a stream
+    // mode in the core, UDP included.
+    AWG,
+
     // No server: TLS fragmented straight to the sites (core ModeDirect).
     DIRECT;
 
@@ -22,7 +26,7 @@ enum class ConnectionMode {
 
     // Carried as TCP streams to names (Tor, Xray, Psiphon, dnstt, SSH); the
     // core answers DNS itself, as in Firefox mode.
-    val stream: Boolean get() = this == XRAY || this == PSIPHON || this == TOR || this == DNSTT || this == SSH || this == DIRECT
+    val stream: Boolean get() = this == XRAY || this == PSIPHON || this == TOR || this == DNSTT || this == SSH || this == DIRECT || this == AWG
 
     val wire: String get() = name.lowercase()
 }
@@ -97,6 +101,8 @@ data class SettingsSnapshot(
     val dnsttResolver: String = "",
     val dnsttSocksUser: String = "",
     val dnsttSocksPass: String = "",
+    // The AmneziaWG .conf as imported (private prefs).
+    val awgConf: String = "",
     val sshHost: String = "",
     val sshPort: Int = 22,
     val sshUser: String = "",
@@ -131,6 +137,7 @@ data class SettingsSnapshot(
         get() = (xraySubs + Config.PUBLIC_SUBS.filter { it.id in publicSubs }.map { it.url }).distinct()
 
     val dnsttConfigured: Boolean get() = dnsttDomain.isNotBlank() && dnsttPubKey.isNotBlank()
+    val awgConfigured: Boolean get() = AwgConf.parse(awgConf) != null
     val sshConfigured: Boolean get() = sshHost.isNotBlank() && sshUser.isNotBlank() && (sshPass.isNotEmpty() || sshKey.isNotBlank())
 }
 
@@ -218,6 +225,7 @@ object AppSettings {
         dnsttResolver = prefs.getString("dnstt_resolver", "").orEmpty(),
         dnsttSocksUser = secret.getString("dnstt_socks_user", "").orEmpty(),
         dnsttSocksPass = secret.getString("dnstt_socks_pass", "").orEmpty(),
+        awgConf = secret.getString("awg_conf", "").orEmpty(),
         sshHost = prefs.getString("ssh_host", "").orEmpty(),
         sshPort = prefs.getInt("ssh_port", 22),
         sshUser = secret.getString("ssh_user", "").orEmpty(),
@@ -361,6 +369,8 @@ object AppSettings {
             putString("chain_hops", ChainRules.format(hops))
         }
     }
+
+    fun setAwgConf(conf: String) = editSecret { putString("awg_conf", conf.trim()) }
 
     fun setXrayFragment(on: Boolean) = edit { putBoolean("xray_fragment", on) }
     fun setFragmentB(on: Boolean) = edit { putBoolean("fragment_b", on) }

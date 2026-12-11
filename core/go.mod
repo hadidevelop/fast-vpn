@@ -6,6 +6,7 @@ require (
 	fyne.io/systray v1.12.2
 	github.com/Diniboy1123/connect-ip-go v0.0.0-20260613064811-66cba32d7d33
 	github.com/Microsoft/go-winio v0.6.2
+	github.com/amnezia-vpn/amneziawg-go v0.2.19
 	github.com/quic-go/quic-go v0.59.1
 	github.com/refraction-networking/utls v1.8.2
 	github.com/sagernet/gvisor v0.0.0-20260727.0-sing-box-mod.1

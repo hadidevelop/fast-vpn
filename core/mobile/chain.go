@@ -68,7 +68,7 @@ const chainMax = 5
 // chainModes are the modes a chain can use.
 var chainModes = map[string]bool{
 	ModeMasque: true, ModeWarp: true, ModeXray: true, ModePsiphon: true, ModeTor: true,
-	ModeDnstt: true, ModeSSH: true, ModeDirect: true, ModeFirefox: true,
+	ModeDnstt: true, ModeSSH: true, ModeDirect: true, ModeFirefox: true, ModeAwg: true,
 }
 
 // chainHopTime is how long each hop may take to connect.
@@ -81,6 +81,7 @@ var chainHopTime = map[string]time.Duration{
 	ModeDnstt:   dnsttTime,
 	ModeSSH:     sshTime,
 	ModeDirect:  directTime,
+	ModeAwg:     awgTime + 15*time.Second,
 	ModeFirefox: 60 * time.Second,
 }
 
@@ -137,6 +138,13 @@ func chainCheck(hops []chainHop, req tunRequest) error {
 		case ModeSSH:
 			if req.SSH == nil || !req.SSH.Configured() {
 				return errors.New("SSH is not set up")
+			}
+		case ModeAwg:
+			if _, err := req.Awg.config(); err != nil {
+				return err
+			}
+			if i > 0 && hops[i-1].Mode != ModeMasque && hops[i-1].Mode != ModeWarp {
+				return errors.New("AmneziaWG needs UDP: it can be first, or right after MASQUE or WARP")
 			}
 		}
 	}
@@ -287,6 +295,22 @@ func hopXray(req tunRequest, h chainHop) xrayReq {
 		}
 	}
 	return r
+}
+
+// hopResolver looks names up with Cloudflare's resolver reached through
+// hop (DNS over TCP), never through the phone's network.
+func hopResolver(hop *hopConn) *net.Resolver {
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			i := int(chainDNSNext.Add(1)-1) % len(tunnelDNS)
+			c, err := hop.dial(ctx, tunnelDNS[i].String())
+			if err != nil {
+				return nil, err
+			}
+			return streamOnly{c}, nil
+		},
+	}
 }
 
 // openHop connects one hop, through prev when it is not the first.
@@ -476,6 +500,20 @@ func (s *vpnSession) openHop(ctx context.Context, h chainHop, req tunRequest, pr
 			return nil, err
 		}
 		return pathHop("SSH", p), nil
+
+	case ModeAwg:
+		c, err := req.Awg.config()
+		if err != nil {
+			return nil, err
+		}
+		if prev != nil && prev.udp == nil {
+			return nil, errors.New("AmneziaWG needs UDP from the mode before it")
+		}
+		p, err := openAwg(ctx, c, prev)
+		if err != nil {
+			return nil, err
+		}
+		return tunnelHop("AmneziaWG", func() tunnelDialer { return p.t }, p.Close), nil
 
 	case ModeDirect:
 		o := directReq{}

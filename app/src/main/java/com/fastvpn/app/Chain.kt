@@ -5,7 +5,8 @@ package com.fastvpn.app
 // before it. Any mode can be at any place, with the same few limits the
 // core checks (core/mobile/chain.go): each mode once (Xray may come again,
 // each Xray hop with its own config), Direct only first,
-// WARP (WireGuard needs UDP) first or right after MASQUE, dnstt after
+// WARP (WireGuard needs UDP) first or right after MASQUE, AmneziaWG first
+// or right after MASQUE or WARP, dnstt after
 // another mode only with a DoH or DoT resolver.
 object ChainRules {
     const val MAX = 5
@@ -13,7 +14,7 @@ object ChainRules {
     // The modes a chain can use, in the order the builder offers them.
     val modes = listOf(
         ConnectionMode.MASQUE, ConnectionMode.WARP, ConnectionMode.XRAY, ConnectionMode.PSIPHON,
-        ConnectionMode.TOR, ConnectionMode.DNSTT, ConnectionMode.SSH, ConnectionMode.DIRECT, ConnectionMode.FIREFOX,
+        ConnectionMode.TOR, ConnectionMode.DNSTT, ConnectionMode.SSH, ConnectionMode.AWG, ConnectionMode.DIRECT, ConnectionMode.FIREFOX,
     )
 
     fun dnsttChainable(resolver: String): Boolean {
@@ -29,6 +30,7 @@ object ChainRules {
         return when (m) {
             ConnectionMode.DIRECT -> prev == null
             ConnectionMode.WARP -> prev == null || prev == ConnectionMode.MASQUE
+            ConnectionMode.AWG -> prev == null || prev == ConnectionMode.MASQUE || prev == ConnectionMode.WARP
             ConnectionMode.DNSTT -> prev == null || dnsttChainable(dnsttResolver)
             else -> true
         }

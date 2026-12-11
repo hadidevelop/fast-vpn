@@ -7,7 +7,7 @@ A free VPN for Android with these modes:
 - **Firefox account**: Mozilla's VPN servers with a free Firefox account (50 GB a month).
 - **Xray**: your vless, vmess, trojan and shadowsocks configs and subscriptions, plus a free public list.
 - **Psiphon** and **Tor** (Snowflake, WebTunnel, obfs4, meek, Tor over MASQUE).
-- **DNS tunnel (dnstt)** and **SSH** (direct, HTTP payload, TLS SNI, WebSocket) with your own server.
+- **DNS tunnel (dnstt)**, **SSH** (direct, HTTP payload, TLS SNI, WebSocket) and **AmneziaWG** (standard .conf) with your own server.
 - **Direct**: no server, TLS fragmented straight to the sites.
 
 Any two to five of these can be chained, each through the one before

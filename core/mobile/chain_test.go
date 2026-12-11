@@ -216,3 +216,31 @@ func TestChainUDP(t *testing.T) {
 	}
 	var _ udpPath = p
 }
+
+func TestChainAwgRules(t *testing.T) {
+	k := "qK4u0dLgyuXhq0rG5GVWVRlE7kc8qIAHhJ0yNs8p8Hc="
+	req := tunRequest{Awg: &awgReq{Conf: "[Interface]\nPrivateKey = " + k + "\nAddress = 10.8.1.2/32\nJc = 4\nJmin = 40\nJmax = 70\n[Peer]\nPublicKey = " + k + "\nEndpoint = 192.0.2.1:51820\n"}}
+	h := func(ms ...string) []chainHop {
+		var out []chainHop
+		for _, m := range ms {
+			out = append(out, chainHop{Mode: m})
+		}
+		return out
+	}
+	for _, ok := range [][]chainHop{h(ModeAwg, ModeXray), h(ModeMasque, ModeAwg), h(ModeMasque, ModeWarp, ModeAwg, ModePsiphon), h(ModeAwg, ModeTor)} {
+		if err := chainCheck(ok, req); err != nil {
+			t.Fatalf("%v refused: %v", ok, err)
+		}
+	}
+	for _, bad := range [][]chainHop{h(ModeXray, ModeAwg), h(ModeAwg, ModeAwg), h(ModePsiphon, ModeAwg)} {
+		if chainCheck(bad, req) == nil {
+			t.Fatalf("%v allowed", bad)
+		}
+	}
+	if chainCheck(h(ModeAwg, ModeXray), tunRequest{}) == nil {
+		t.Fatal("AmneziaWG without a config allowed")
+	}
+	if !streamMode(ModeAwg) {
+		t.Fatal("AmneziaWG runs as a stream mode")
+	}
+}

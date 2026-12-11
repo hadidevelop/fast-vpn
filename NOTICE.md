@@ -15,6 +15,7 @@ the encrypted account store.
 | --- | --- | --- |
 | [gVisor](https://github.com/google/gvisor) netstack | Apache-2.0 | TUN network stack in the core |
 | [wireguard-go](https://git.zx2c4.com/wireguard-go) | MIT | WARP mode |
+| [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go) v0.2.19 | MIT | AmneziaWG mode (`core/internal/awg`) |
 | [ZXing](https://github.com/zxing/zxing) core | Apache-2.0 | QR codes for sharing |
 | [circle-flags](https://github.com/HatScripts/circle-flags) | MIT | Country flags |
 | [Material Symbols](https://github.com/google/material-design-icons) | Apache-2.0 | Icons |

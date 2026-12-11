@@ -50,6 +50,7 @@ import com.fastvpn.app.ui.AboutScreen
 import com.fastvpn.app.ui.DnsttScreen
 import com.fastvpn.app.ui.PsiphonScreen
 import com.fastvpn.app.ui.SshScreen
+import com.fastvpn.app.ui.AwgScreen
 import com.fastvpn.app.ui.TorScreen
 import com.fastvpn.app.ui.XrayScreen
 import com.fastvpn.app.ui.CleanIpScreen
@@ -72,7 +73,7 @@ import com.fastvpn.app.ui.SignInScreen
 // Depth decides the slide direction between screens.
 private enum class Screen(val depth: Int) {
     ONBOARDING(0), HOME(1), SERVERS(2), SETTINGS(2), SIGN_IN(3), APPS(3), SHARE(3), ABOUT(3), BROWSER_SIGN_IN(4),
-    XRAY(3), TOR(3), PSIPHON(3), DNSTT(3), SSH(3), DIRECT(3), CLEAN_IP(4)
+    XRAY(3), TOR(3), PSIPHON(3), DNSTT(3), SSH(3), DIRECT(3), AWG(3), CLEAN_IP(4)
 }
 
 class MainActivity : ComponentActivity() {
@@ -155,6 +156,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
         ConnectionMode.DNSTT -> Screen.DNSTT
         ConnectionMode.SSH -> Screen.SSH
         ConnectionMode.DIRECT -> Screen.DIRECT
+        ConnectionMode.AWG -> Screen.AWG
         else -> null
     }
 
@@ -220,7 +222,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
             }
             Screen.APPS, Screen.SHARE, Screen.ABOUT -> Screen.SETTINGS
             Screen.CLEAN_IP -> Screen.XRAY
-            Screen.XRAY, Screen.TOR, Screen.PSIPHON, Screen.DNSTT, Screen.SSH, Screen.DIRECT -> modeFrom
+            Screen.XRAY, Screen.TOR, Screen.PSIPHON, Screen.DNSTT, Screen.SSH, Screen.DIRECT, Screen.AWG -> modeFrom
             else -> Screen.HOME
         }
     }
@@ -317,6 +319,7 @@ private fun App(onLanguage: (Language) -> Unit, vm: MainViewModel = viewModel())
             Screen.DNSTT -> DnsttScreen(vm = vm, onBack = ::back)
             Screen.SSH -> SshScreen(vm = vm, onBack = ::back)
             Screen.DIRECT -> DirectScreen(vm = vm, onBack = ::back)
+            Screen.AWG -> AwgScreen(vm = vm, onBack = ::back)
 
             Screen.APPS -> AppPickerScreen(vm = vm, onBack = ::back)
 

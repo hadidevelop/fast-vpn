@@ -477,6 +477,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (m == ConnectionMode.SSH && !settings.value.sshConfigured) {
             say(R.string.ssh_set_up_first)
         }
+        if (m == ConnectionMode.AWG && !settings.value.awgConfigured) {
+            say(R.string.awg_set_up_first)
+        }
         if (vpn.value.status != Status.DISCONNECTED) {
             say(R.string.mode_locked_while_on)
             return

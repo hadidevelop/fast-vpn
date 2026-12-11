@@ -37,6 +37,7 @@ type tunRequest struct {
 	Psiphon *psiphon.Options `json:"psiphon,omitempty"`
 	Dnstt   *dnstt.Options   `json:"dnstt,omitempty"`
 	SSH     *sshtun.Options  `json:"ssh,omitempty"`
+	Awg     *awgReq          `json:"awg,omitempty"`
 	// Chain carries the stream mode through an outer hop (chain.go).
 	Chain *chainReq `json:"chain,omitempty"`
 	// Direct are Direct mode's settings.

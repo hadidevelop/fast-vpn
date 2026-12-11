@@ -34,6 +34,7 @@ object Suggest {
                 ConnectionMode.TOR.takeIf { can.tor },
                 ConnectionMode.DNSTT.takeIf { s.dnsttConfigured },
                 ConnectionMode.SSH.takeIf { s.sshConfigured },
+                ConnectionMode.AWG.takeIf { s.awgConfigured },
                 ConnectionMode.DIRECT.takeIf { can.xray },
             )
         }

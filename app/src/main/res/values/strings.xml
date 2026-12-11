@@ -439,7 +439,7 @@
     <string name="chain_hint">چند حالت را پشت سر هم به کار ببرید؛ هر حالت از درون حالت قبلی به سرورش می‌رسد. پیش‌فرض یک حالت تنهاست، چون هر حلقه کمی کندتر می‌کند.</string>
     <string name="chain_inner">به ترتیب، از بیرونی به درونی</string>
     <string name="chain_outer">افزودن حالت بعدی</string>
-    <string name="chain_note">هر حالت فقط یک بار، جز Xray که با کانفیگ دیگری می‌تواند دوباره بیاید. «مستقیم» فقط اول. WARP (وایرگارد) فقط اول یا بلافاصله بعد از MASQUE، چون UDP لازم دارد. DNS بعد از حالت دیگر فقط با DoH یا DoT. در Xray بعد از حالت دیگر فقط انتقال‌های TCP (TCP، WS، gRPC، XHTTP) کار می‌کنند. برای فایرفاکس حساب لازم است.</string>
+    <string name="chain_note">هر حالت فقط یک بار، جز Xray که با کانفیگ دیگری می‌تواند دوباره بیاید. «مستقیم» فقط اول. WARP (وایرگارد) فقط اول یا بلافاصله بعد از MASQUE، چون UDP لازم دارد. AmneziaWG فقط اول یا بلافاصله بعد از MASQUE یا WARP. DNS بعد از حالت دیگر فقط با DoH یا DoT. در Xray بعد از حالت دیگر فقط انتقال‌های TCP (TCP، WS، gRPC، XHTTP) کار می‌کنند. برای فایرفاکس حساب لازم است.</string>
 
     <!-- 3.9.1: the network of the address on Home (Iran: the operator, never a city) -->
     <string name="op_mci">همراه اول</string>
@@ -560,4 +560,17 @@
     <string name="ipc_need_config">برای آی‌پی CDN اول یک کانفیگ Xray پشت کلودفلر (ws، grpc، httpupgrade یا xhttp) اضافه و انتخاب کنید.</string>
     <string name="ipc_cleared">MASQUE و WARP دوباره خودشان بهترین آی‌پی را پیدا می‌کنند.</string>
     <string name="aether_applied">لینک aether اعمال شد: MASQUE یا WARP با همان آی‌پی و SNI، و در صورت خواستن، زنجیره با سایفون.</string>
+    <string name="mode_awg">AmneziaWG</string>
+    <string name="awg_hint">سرور AmneziaWG خودتان: فایل ‎.conf‎ را باز کنید یا متنش را بچسبانید. تنظیمات Jc، Jmin، Jmax، S1، S2 و H1 تا H4 همان‌طور که هست به کار می‌رود.</string>
+    <string name="awg_config">پیکربندی</string>
+    <string name="awg_paste">متن ‎.conf‎</string>
+    <string name="awg_server">سرور: %1$s</string>
+    <string name="awg_plain">وایرگارد ساده، بدون پنهان‌سازی</string>
+    <string name="awg_open_file">باز کردن فایل</string>
+    <string name="awg_bad_conf">این متن پیکربندی AmneziaWG درستی نیست (PrivateKey، Address، PublicKey و Endpoint لازم است).</string>
+    <string name="awg_limits">AmneziaWG روی UDP کار می‌کند؛ جایی که UDP بسته است وصل نمی‌شود. در ترکیب حالت‌ها فقط اول یا بلافاصله بعد از MASQUE یا WARP می‌آید.</string>
+    <string name="awg_use">استفاده از AmneziaWG</string>
+    <string name="awg_set_up_first">اول پیکربندی AmneziaWG را وارد کنید.</string>
+    <string name="err_awg_not_set">AmneziaWG تنظیم نشده است.</string>
+    <string name="err_awg_failed">AmneziaWG وصل نشد.</string>
 </resources>

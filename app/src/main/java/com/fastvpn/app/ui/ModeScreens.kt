@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.AppSettings
+import com.fastvpn.app.AwgConf
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.Config
 import com.fastvpn.app.R
@@ -585,6 +586,49 @@ fun DirectScreen(vm: MainViewModel, onBack: () -> Unit) {
         if (s.mode != ConnectionMode.DIRECT) {
             Button(onClick = { vm.setMode(ConnectionMode.DIRECT) }, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.direct_use))
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// AmneziaWG: the user's own server, from a standard .conf (Jc, Jmin, Jmax,
+// S1, S2, H1 to H4 kept as they are).
+@Composable
+fun AwgScreen(vm: MainViewModel, onBack: () -> Unit) {
+    val s by vm.settings.collectAsStateWithLifecycle()
+    var text by rememberSaveable { mutableStateOf(s.awgConf) }
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { vm.readAwgFile(it) { t -> text = t.trim() } }
+    }
+    val parsed = AwgConf.parse(text)
+    Page(stringResource(R.string.mode_awg), onBack) {
+        Muted(stringResource(R.string.awg_hint))
+        SectionTitle(stringResource(R.string.awg_config))
+        Card {
+            Column(Modifier.padding(16.dp)) {
+                LtrField(text, { text = it }, stringResource(R.string.awg_paste), "[Interface]", lines = 6)
+                when {
+                    text.isBlank() -> Unit
+                    parsed == null -> Text(stringResource(R.string.awg_bad_conf), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    else -> Muted(
+                        stringResource(R.string.awg_server, "\u2066${parsed.endpoint}\u2069") +
+                            if (parsed.obfuscated) "" else " · " + stringResource(R.string.awg_plain),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { file.launch(arrayOf("*/*")) }, Modifier.weight(1f)) { Text(stringResource(R.string.awg_open_file)) }
+                    Button(onClick = { vm.saveAwg(text) }, Modifier.weight(1f)) { Text(stringResource(R.string.save)) }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Hint(Ic.info, stringResource(R.string.awg_limits))
+        Spacer(Modifier.height(12.dp))
+        if (s.mode != ConnectionMode.AWG && s.awgConfigured) {
+            Button(onClick = { vm.setMode(ConnectionMode.AWG) }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.awg_use))
             }
         }
         Spacer(Modifier.height(24.dp))

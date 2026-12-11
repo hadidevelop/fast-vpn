@@ -279,7 +279,7 @@ func (s *vpnSession) connect(d *service.Daemon, req tunRequest) error {
 	case s.mode == ModeMasque:
 		return s.connectMasque(masqueConnectTime, nil, 0)
 	case streamMode(s.mode):
-		limits := map[string]time.Duration{ModeTor: torTime + 20*time.Second, ModeXray: xrayTime, ModePsiphon: psiphonTime, ModeDnstt: dnsttTime, ModeSSH: sshTime, ModeDirect: directTime}
+		limits := map[string]time.Duration{ModeTor: torTime + 20*time.Second, ModeXray: xrayTime, ModePsiphon: psiphonTime, ModeDnstt: dnsttTime, ModeSSH: sshTime, ModeDirect: directTime, ModeAwg: awgTime}
 		over := req.Tor != nil && req.Tor.OverMasque
 		limit := limits[s.mode]
 		if hops := req.Chain.hops(s.mode); len(hops) > 0 {
@@ -515,7 +515,7 @@ func (s *vpnSession) reconnect() {
 		if err := s.masque.Connect(ctx); err != nil {
 			s.setState(StateReconnecting, err.Error())
 		}
-	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect, ModeChain:
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect, ModeAwg, ModeChain:
 		if s.redo != nil {
 			if err := s.redo(); err != nil {
 				s.setState(StateReconnecting, err.Error())
@@ -554,7 +554,7 @@ func (s *vpnSession) probe() (int64, error) {
 			return 0, errTunnelDown
 		}
 		c, err = t.DialTCP(ctx, netip.MustParseAddrPort(probeAddr))
-	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect, ModeChain:
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect, ModeAwg, ModeChain:
 		p := s.currentPath()
 		if p == nil {
 			return 0, errTunnelDown

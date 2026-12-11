@@ -141,6 +141,7 @@ class VpnWidget : AppWidgetProvider() {
             ConnectionMode.DNSTT -> R.string.mode_dnstt_short
             ConnectionMode.SSH -> R.string.mode_ssh
             ConnectionMode.DIRECT -> R.string.mode_direct_short
+            ConnectionMode.AWG -> R.string.mode_awg
         }
 
         // The server or location: the running session's, else the one the

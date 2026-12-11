@@ -42,6 +42,7 @@ object ModeRequest {
                     .put("payload", s.sshPayload).put("host_key", s.sshHostKey),
             )
         }
+        if (s.awgConfigured) j.put("awg", JSONObject().put("conf", s.awgConf))
         // A chain: its modes from the outermost to the innermost.
         if (s.chainActive) {
             val hops = s.chainHops.mapIndexed { i, m ->

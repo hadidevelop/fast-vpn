@@ -90,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.fastvpn.app.AwgConf
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.ExitCache
 import com.fastvpn.app.NetOperator
@@ -158,6 +159,7 @@ fun HomeScreen(
     val yours = listOfNotNull(
         (ConnectionMode.XRAY to stringResource(R.string.mode_xray_configs)).takeIf { avail.xray },
         ConnectionMode.SSH to stringResource(R.string.mode_own_server),
+        ConnectionMode.AWG to stringResource(R.string.mode_awg),
         ConnectionMode.DNSTT to stringResource(R.string.mode_dnstt_short),
     )
     val advanced = listOfNotNull(
@@ -195,6 +197,7 @@ fun HomeScreen(
         settings.mode == ConnectionMode.TOR -> "warp" to stringResource(R.string.mode_tor) + (if (settings.torOverMasque) " · MASQUE" else "")
         settings.mode == ConnectionMode.DNSTT -> "warp" to settings.dnsttDomain.ifEmpty { stringResource(R.string.not_set_up) }
         settings.mode == ConnectionMode.SSH -> "warp" to settings.sshHost.ifEmpty { stringResource(R.string.not_set_up) }
+        settings.mode == ConnectionMode.AWG -> "warp" to (AwgConf.parse(settings.awgConf)?.endpoint ?: stringResource(R.string.not_set_up))
         settings.mode == ConnectionMode.MASQUE -> "warp" to stringResource(R.string.mode_masque) + " · " + settings.masqueSni
         settings.mode == ConnectionMode.DIRECT -> "warp" to stringResource(R.string.direct_card)
         !firefox -> "warp" to (settings.warpEndpoint.ifEmpty { stringResource(R.string.warp_fastest) })
@@ -864,6 +867,7 @@ internal fun chainModeName(m: ConnectionMode): String = when (m) {
     ConnectionMode.DNSTT -> stringResource(R.string.mode_dnstt_short)
     ConnectionMode.SSH -> stringResource(R.string.mode_ssh)
     ConnectionMode.DIRECT -> stringResource(R.string.mode_direct_short)
+    ConnectionMode.AWG -> stringResource(R.string.mode_awg)
     ConnectionMode.FIREFOX -> stringResource(R.string.mode_firefox_short)
     ConnectionMode.AUTO -> stringResource(R.string.mode_auto)
 }

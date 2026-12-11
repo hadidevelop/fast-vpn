@@ -244,6 +244,7 @@ class FastVpnService : VpnService() {
         if (chain) {
             if (ConnectionMode.DNSTT in s.chainHops && !s.dnsttConfigured) return Ended(R.string.err_dnstt_not_set, retry = false)
             if (ConnectionMode.SSH in s.chainHops && !s.sshConfigured) return Ended(R.string.err_ssh_not_set, retry = false)
+            if (ConnectionMode.AWG in s.chainHops && !s.awgConfigured) return Ended(R.string.err_awg_not_set, retry = false)
             if (ConnectionMode.FIREFOX in s.chainHops) {
                 if (EngineCore.accounts().none { it.enabled }) return Ended(R.string.err_no_account, retry = false)
                 runCatching { EngineCore.setIranDirect(s.bypassIran) }
@@ -260,8 +261,9 @@ class FastVpnService : VpnService() {
             }
             ConnectionMode.WARP, ConnectionMode.MASQUE, ConnectionMode.AUTO,
             ConnectionMode.XRAY, ConnectionMode.PSIPHON, ConnectionMode.TOR, ConnectionMode.DNSTT, ConnectionMode.SSH,
-            ConnectionMode.DIRECT -> {
+            ConnectionMode.DIRECT, ConnectionMode.AWG -> {
                 if (mode == ConnectionMode.DNSTT && !s.dnsttConfigured) return Ended(R.string.err_dnstt_not_set, retry = false)
+                if (mode == ConnectionMode.AWG && !s.awgConfigured) return Ended(R.string.err_awg_not_set, retry = false)
                 if (mode == ConnectionMode.SSH && !s.sshConfigured) return Ended(R.string.err_ssh_not_set, retry = false)
                 if (mode == ConnectionMode.WARP || mode == ConnectionMode.AUTO) runCatching { EngineCore.warpEndpoint(s.warpEndpoint) }
                 if (s.bypassIran) routes = runCatching { EngineCore.iranRoutes() }.getOrNull()
@@ -307,6 +309,7 @@ class FastVpnService : VpnService() {
                 ConnectionMode.DNSTT -> R.string.err_dnstt_failed
                 ConnectionMode.SSH -> R.string.err_ssh_failed
                 ConnectionMode.DIRECT -> R.string.err_direct_failed
+                ConnectionMode.AWG -> R.string.err_awg_failed
             }
             VpnState.failedOn(mode, network)
             return Ended(res, err)

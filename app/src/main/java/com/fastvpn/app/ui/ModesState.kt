@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import com.fastvpn.app.AppSettings
+import com.fastvpn.app.AwgConf
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.EngineCore
 import com.fastvpn.app.ModesAvailable
@@ -380,6 +381,35 @@ fun MainViewModel.saveSsh(s: SettingsSnapshot) {
     AppSettings.setSsh(s)
     say(R.string.saved)
     restartIf(ConnectionMode.SSH)
+}
+
+// AmneziaWG: a .conf pasted or read from a file; an empty text clears it.
+// Returns whether it was saved.
+fun MainViewModel.saveAwg(text: String): Boolean {
+    val t = text.trim()
+    if (t.isNotEmpty() && AwgConf.parse(t) == null) {
+        say(R.string.awg_bad_conf)
+        return false
+    }
+    AppSettings.setAwgConf(t)
+    say(R.string.saved)
+    restartIf(ConnectionMode.AWG)
+    if (AppSettings.value.chainActive && ConnectionMode.AWG in AppSettings.value.chainHops) VpnControl.restartIfRunning(application)
+    return true
+}
+
+// Reads an AmneziaWG .conf file into onText.
+fun MainViewModel.readAwgFile(uri: Uri, onText: (String) -> Unit) {
+    viewModelScope.launch {
+        val bytes = withContext(Dispatchers.IO) {
+            runCatching { application.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        }
+        if (bytes == null || bytes.size > 64 * 1024) {
+            say(R.string.xray_file_unreadable)
+        } else {
+            onText(String(bytes, Charsets.UTF_8))
+        }
+    }
 }
 
 // The photo the camera app takes of a QR code: one file in cache/qr,
