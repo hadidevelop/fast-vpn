@@ -6,11 +6,16 @@
 #   scripts/fetch-natives.sh [tor|xray|psiphon ...] -- [abi ...]
 # Psiphon needs ANDROID_NDK_HOME (cgo, GOOS=android); downloads are checked
 # against the SHA-256 sums below.
+# FASTVPN_NATIVES_CACHE: folder kept between runs (downloads and Psiphon builds);
+# a cached file is used only when its checksum still matches.
+# GITHUB_TOKEN: sent to GitHub hosts when set (higher rate limit).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="$here/app/src/main/jniLibs"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+cache="${FASTVPN_NATIVES_CACHE:-$work/cache}"
+mkdir -p "$cache"
 
 TOR_VERSION=0.4.9.18.1
 TOR_SHA256=85083f2e4dcffdda46849b10cda81cbfaf7e484fb0fad3c23b91ee5f7c9ab061
@@ -38,10 +43,43 @@ done
 
 check() { echo "$2  $1" | sha256sum -c --quiet - || { echo "checksum mismatch for $1" >&2; exit 1; }; }
 
+# download <url> <file> <sha256>: reuses a cached copy with the right sum,
+# otherwise retries with backoff (GitHub answers 429 when busy).
+download() {
+  local url="$1" dst="$2" sum="$3" try auth=()
+  if [ -f "$dst" ] && echo "$sum  $dst" | sha256sum -c --quiet - 2>/dev/null; then
+    echo "cached: $(basename "$dst")"
+    return 0
+  fi
+  rm -f "$dst"
+  case "$url" in
+    https://github.com/*|https://codeload.github.com/*|https://api.github.com/*)
+      [ -n "${GITHUB_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN") ;;
+  esac
+  for try in 1 2 3 4; do
+    if curl -fsSL --connect-timeout 30 --retry 5 --retry-all-errors --retry-delay $((try * 10)) \
+        "${auth[@]}" -o "$dst.part" "$url"; then
+      if echo "$sum  $dst.part" | sha256sum -c --quiet - 2>/dev/null; then
+        mv "$dst.part" "$dst"
+        return 0
+      fi
+      echo "checksum mismatch for $url" >&2
+      rm -f "$dst.part"
+      exit 1
+    fi
+    rm -f "$dst.part"
+    # A rejected token should not block a public download.
+    [ ${#auth[@]} -gt 0 ] && [ "$try" = 2 ] && auth=()
+    echo "download failed ($try): $url, waiting $((try * 30)) s" >&2
+    sleep $((try * 30))
+  done
+  echo "could not download $url" >&2
+  exit 1
+}
+
 fetch_tor() {
-  local aar="$work/tor-android-$TOR_VERSION.aar"
-  curl -fsSL -o "$aar" "https://repo1.maven.org/maven2/info/guardianproject/tor-android/$TOR_VERSION/tor-android-$TOR_VERSION.aar"
-  check "$aar" "$TOR_SHA256"
+  local aar="$cache/tor-android-$TOR_VERSION.aar"
+  download "https://repo1.maven.org/maven2/info/guardianproject/tor-android/$TOR_VERSION/tor-android-$TOR_VERSION.aar" "$aar" "$TOR_SHA256"
   for abi in "${abis[@]}"; do
     mkdir -p "$out/$abi"
     unzip -p "$aar" "jni/$abi/libtor.so" > "$out/$abi/libtor.so"
@@ -51,9 +89,8 @@ fetch_tor() {
 
 fetch_xray() {
   for abi in "${abis[@]}"; do
-    local name="${XRAY_ZIP[$abi]}" zip="$work/${XRAY_ZIP[$abi]}.zip"
-    curl -fsSL -o "$zip" "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$name.zip"
-    check "$zip" "${XRAY_SHA256[$abi]}"
+    local name="${XRAY_ZIP[$abi]}" zip="$cache/xray-$XRAY_VERSION-${XRAY_ZIP[$abi]}.zip"
+    download "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/$name.zip" "$zip" "${XRAY_SHA256[$abi]}"
     mkdir -p "$out/$abi"
     unzip -p "$zip" xray > "$out/$abi/libxray.so"
     chmod 755 "$out/$abi/libxray.so"
@@ -64,9 +101,8 @@ fetch_xray() {
 build_psiphon() {
   local src="$work/psiphon"
   mkdir -p "$src"
-  local tgz="$work/psiphon-$PSIPHON_VERSION.tar.gz"
-  curl -fsSL -o "$tgz" "https://codeload.github.com/Psiphon-Labs/psiphon-tunnel-core/tar.gz/refs/tags/$PSIPHON_VERSION"
-  check "$tgz" "$PSIPHON_SHA256"
+  local tgz="$cache/psiphon-$PSIPHON_VERSION.tar.gz"
+  download "https://codeload.github.com/Psiphon-Labs/psiphon-tunnel-core/tar.gz/refs/tags/$PSIPHON_VERSION" "$tgz" "$PSIPHON_SHA256"
   tar xzf "$tgz" -C "$src" --strip-components=1
   local ndk="${ANDROID_NDK_HOME:-}" tc mod=-mod=mod
   [ -d "$src/vendor" ] && mod=-mod=vendor
@@ -79,6 +115,13 @@ build_psiphon() {
       x86_64)      goarch=amd64; triple=x86_64-linux-android ;;
     esac
     mkdir -p "$out/$abi"
+    local built="$cache/libpsiphon-$PSIPHON_VERSION-$PSIPHON_GO-${ndk##*/}-$abi.so"
+    if [ -s "$built" ]; then
+      cp "$built" "$out/$abi/libpsiphon.so"
+      echo "psiphon $abi: cached build"
+      ls -la "$out/$abi/libpsiphon.so"
+      continue
+    fi
     (
       cd "$src"
       export GOTOOLCHAIN="$PSIPHON_GO" GOFLAGS="$mod"
@@ -86,6 +129,7 @@ build_psiphon() {
           CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
           go build -trimpath -buildvcs=false -ldflags "-s -w -checklinkname=0" -o "$out/$abi/libpsiphon.so" ./ConsoleClient; then
         echo "psiphon $abi: android build"
+        touch "$work/android-$abi"
       else
         # A static Linux build runs on Android too; the config names resolvers.
         CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM="$goarm" \
@@ -93,6 +137,8 @@ build_psiphon() {
         echo "psiphon $abi: static linux build"
       fi
     )
+    # Only an Android build is kept; a fallback build is redone next time.
+    if [ -f "$work/android-$abi" ]; then cp "$out/$abi/libpsiphon.so" "$built"; fi
     ls -la "$out/$abi/libpsiphon.so"
   done
   # For a host smoke test.
