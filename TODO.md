@@ -17,12 +17,34 @@ Goal of 3.12.0
 Status
 ------
 [x] Baseline: dev branched from main 3.11.0 (055bd74). CI also builds dev pushes.
-[ ] core/mobile/chain.go: hop list (Hops), any-to-any rules, Firefox as hop
-[ ] app: chain builder (AppSettings, ModeRequest, Settings screen, Home label)
-[ ] app: Connect by IP
-[ ] speed defaults review
-[ ] version 3.12.0 / 1017, release notes (fa + en)
-[ ] CI green on dev, prerelease with armv7 APK, merge to main
+[x] core/mobile/chain.go: Hops list, any-to-any (2..5 hops), each mode once,
+    Direct only first, WARP only first or after MASQUE (needs UDP), dnstt
+    after another hop only with DoH/DoT. Firefox engine as a hop: first
+    (daemon DialShared) or inner (daemon upstream proxy set to a loopback
+    SOCKS5 into the previous hop: internal/service/chain_upstream.go, a
+    leftover one is cleared at start). MASQUE as inner hop runs HTTP/2
+    through the previous hop (masque.Engine.DialTCP). SSH and dnstt got Dial
+    hooks. Old {"outer": ...} requests still work. Tests: TestChainMatrix.
+[x] app: chain builder in Settings (add/move/remove, validity shown),
+    AppSettings.chainHops (migrates 3.11's inner/outer), ModeRequest sends
+    {"chain":{"hops":[...]}} with mode "chain", Home shows "A <- B <- C".
+    ChainRules in Chain.kt mirrors the core rules. Tests: ChainTest.
+[x] app: Connect with one IP (IpConnect.kt, Settings card): MASQUE/WARP
+    ranges fix the gateway (masque_endpoint / warp_endpoint); other IPs go
+    through cfscan apply on the chosen CDN Xray config. Tests: IpConnectTest.
+[x] Xray links: XHTTP "extra" JSON merged into xhttpSettings (xmux etc.).
+[x] version 3.12.0 / 1017, release-notes/3.12.0.md, docs/RESEARCH.md
+[ ] CI green on dev, prerelease with armv7 APK, merge to main, tag v3.12.0
+
+Not done / ideas
+----------------
+- Not tested inside Iran. Chains were checked by unit tests only; a real
+  connect of each pair needs a phone (CI smoke tests cover single modes).
+- Chains are TCP only end to end (UDP other than DNS is refused, apps fall
+  back to TCP), as the earlier stream modes.
+- AmneziaWG and AM Tunnel's own DNS servers are not included (need servers).
+- Per-hop Xray config choice: the core accepts {"mode":"xray","xray":{"pick":...}}
+  per hop; the app always uses the chosen Xray config.
 
 Build
 -----

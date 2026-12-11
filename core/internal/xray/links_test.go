@@ -158,3 +158,19 @@ func TestApplyFragment(t *testing.T) {
 		t.Fatal("plain config fragmented")
 	}
 }
+
+func TestXHTTPExtra(t *testing.T) {
+	x := map[string]any{"path": "/a", "host": "h.example"}
+	mergeXHTTPExtra(x, `{"xmux":{"maxConcurrency":"16-32"},"path":"/b","noGRPCHeader":true}`)
+	if x["path"] != "/a" || x["noGRPCHeader"] != true {
+		t.Fatalf("merged %v", x)
+	}
+	if _, ok := x["xmux"].(map[string]any); !ok {
+		t.Fatalf("no xmux: %v", x)
+	}
+	y := map[string]any{"path": "/a"}
+	mergeXHTTPExtra(y, "not json")
+	if len(y) != 1 {
+		t.Fatalf("bad extra changed %v", y)
+	}
+}

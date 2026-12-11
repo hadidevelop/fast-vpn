@@ -8,6 +8,12 @@ A free VPN for Android with these modes:
 - **Xray**: your vless, vmess, trojan and shadowsocks configs and subscriptions, plus a free public list.
 - **Psiphon** and **Tor** (Snowflake, WebTunnel, obfs4, meek, Tor over MASQUE).
 - **DNS tunnel (dnstt)** and **SSH** (direct, HTTP payload, TLS SNI, WebSocket) with your own server.
+- **Direct**: no server, TLS fragmented straight to the sites.
+
+Any two to five of these can be chained, each through the one before
+(`core/mobile/chain.go`), and **Connect with one IP** connects through a single
+Cloudflare MASQUE/WARP IP or a clean CDN IP for an Xray config.
+Research notes: `docs/RESEARCH.md`.
 
 Persian (RTL) and English, Android 7.0+ (API 24). Kill switch, automatic
 reconnect, connect on boot, Quick Settings tile, Iranian sites directly, split

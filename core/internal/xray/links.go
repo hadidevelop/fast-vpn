@@ -238,7 +238,10 @@ type params struct {
 	// verifyPeerCertByName); fragment is the "packets,length,delay" a
 	// link may ask the TLS ClientHello to be split with.
 	pcs, vcn, fragment string
-	insecure           bool
+	// extra is XHTTP's JSON of further settings (xmux, padding, a
+	// separate download path) as share links carry it.
+	extra    string
+	insecure bool
 }
 
 func fromQuery(q url.Values) params {
@@ -248,7 +251,7 @@ func fromQuery(q url.Values) params {
 		path: q.Get("path"), service: q.Get("serviceName"), mode: q.Get("mode"),
 		headerType: q.Get("headerType"), pbk: q.Get("pbk"), sid: q.Get("sid"),
 		spx: q.Get("spx"), flow: q.Get("flow"),
-		pcs: q.Get("pcs"), vcn: q.Get("vcn"), fragment: q.Get("fragment"),
+		pcs: q.Get("pcs"), vcn: q.Get("vcn"), fragment: q.Get("fragment"), extra: q.Get("extra"),
 		insecure: q.Get("allowInsecure") == "1" || q.Get("insecure") == "1",
 	}
 	if p.sni == "" {
@@ -300,6 +303,7 @@ func stream(p params, address string) (map[string]any, error) {
 		if p.mode != "" {
 			x["mode"] = p.mode
 		}
+		mergeXHTTPExtra(x, p.extra)
 		s["xhttpSettings"] = x
 	case "grpc":
 		s["grpcSettings"] = map[string]any{"serviceName": p.service, "multiMode": p.mode == "multi"}
@@ -683,4 +687,28 @@ func hopPorts(text string) (string, error) {
 		return "", nil
 	}
 	return strings.Join(out, ","), nil
+}
+
+// mergeXHTTPExtra adds a link's XHTTP extra settings to x. The link's own
+// path, host and mode stay; anything that is not a JSON object is ignored.
+// Without xmux in it, Xray's own defaults apply, which already reuse a few
+// connections for many streams.
+func mergeXHTTPExtra(x map[string]any, extra string) {
+	extra = strings.TrimSpace(extra)
+	if extra == "" || len(extra) > 16<<10 {
+		return
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(extra), &m); err != nil {
+		return
+	}
+	for k, v := range m {
+		switch k {
+		case "path", "host", "mode":
+			if _, set := x[k]; set && x[k] != "" {
+				continue
+			}
+		}
+		x[k] = v
+	}
 }
