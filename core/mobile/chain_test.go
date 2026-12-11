@@ -22,10 +22,12 @@ func TestChainMatrix(t *testing.T) {
 		{ModeTor, ModeXray},
 		{ModeDirect, ModePsiphon, ModeXray},
 		{ModeWarp, ModeXray, ModeFirefox},
+		{ModeXray, ModeMasque, ModeXray},
+		{ModeXray, ModeXray},
 	}
 	bad := [][]string{
 		{ModeXray},
-		{ModeXray, ModeMasque, ModeXray},
+		{ModeMasque, ModeXray, ModeMasque},
 		{ModeXray, ModeDirect},
 		{ModeXray, ModeWarp},
 		{ModeAuto, ModeXray},
@@ -57,6 +59,19 @@ func TestChainMatrix(t *testing.T) {
 	c := &chainReq{Outer: OuterWarp}
 	if h := c.hops(ModeXray); len(h) != 2 || h[0].Mode != ModeWarp || h[1].Mode != ModeXray {
 		t.Fatalf("hops of the older form: %v", h)
+	}
+}
+
+func TestHopXray(t *testing.T) {
+	req := tunRequest{Xray: &xrayReq{Configs: []string{"a", "b"}, Pick: "a", Fragment: "b"}}
+	if r := hopXray(req, chainHop{Mode: ModeXray}); r.Pick != "a" || len(r.Configs) != 2 || r.Fragment != "b" {
+		t.Fatalf("default hop: %+v", r)
+	}
+	if r := hopXray(req, chainHop{Mode: ModeXray, Xray: &xrayReq{Pick: "b"}}); r.Pick != "b" || r.Fragment != "b" {
+		t.Fatalf("own config: %+v", r)
+	}
+	if r := hopXray(tunRequest{}, chainHop{Mode: ModeXray, Xray: &xrayReq{Pick: "c"}}); r.Pick != "c" {
+		t.Fatalf("no request config: %+v", r)
 	}
 }
 

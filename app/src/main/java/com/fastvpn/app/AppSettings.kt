@@ -113,6 +113,8 @@ data class SettingsSnapshot(
     // innermost. While on and valid it is used instead of the chosen mode.
     val chainOn: Boolean = false,
     val chainHops: List<ConnectionMode> = emptyList(),
+    // Each hop's own Xray config link ("" = the chosen config), as long as chainHops.
+    val chainXray: List<String> = emptyList(),
     // TLS fragment for every Xray config that sets none of its own.
     val xrayFragment: Boolean = false,
     // The fragment lengths: A (Irancell's firewall) or B; Direct uses it too.
@@ -230,10 +232,16 @@ object AppSettings {
         ipCheck = enumOf("ip_check", IpCheck.ALL),
         chainOn = prefs.getBoolean("chain_on", false),
         chainHops = readChainHops(),
+        chainXray = ChainRules.alignXray(readChainHops(), readChainXray()),
         xrayFragment = prefs.getBoolean("xray_fragment", false),
         fragmentB = prefs.getBoolean("fragment_b", false),
         autoMemory = readMemory(prefs.getString("auto_memory", null)),
     )
+
+    private fun readChainXray(): List<String> = runCatching {
+        val a = JSONArray(secret.getString("chain_xray", null) ?: "[]")
+        List(a.length()) { a.optString(it) }
+    }.getOrDefault(emptyList())
 
     // The hops, or the two-slot chain of 3.11 (inner through outer).
     private fun readChainHops(): List<ConnectionMode> {
@@ -342,9 +350,16 @@ object AppSettings {
     fun setPublicSubsWarned() = edit { putBoolean("public_subs_warned", true) }
     fun setSubsUpdatedAt(t: Long) = edit { putLong("subs_updated_at", t) }
 
-    fun setChain(on: Boolean, hops: List<ConnectionMode>) = edit {
-        putBoolean("chain_on", on)
-        putString("chain_hops", ChainRules.format(hops))
+    // xray: each hop's own config; null keeps the current ones when the hops
+    // are unchanged.
+    fun setChain(on: Boolean, hops: List<ConnectionMode>, xray: List<String>? = null) {
+        val cur = value
+        val picks = ChainRules.alignXray(hops, xray ?: if (hops == cur.chainHops) cur.chainXray else emptyList())
+        secret.edit().putString("chain_xray", JSONArray(picks).toString()).apply()
+        edit {
+            putBoolean("chain_on", on)
+            putString("chain_hops", ChainRules.format(hops))
+        }
     }
 
     fun setXrayFragment(on: Boolean) = edit { putBoolean("xray_fragment", on) }

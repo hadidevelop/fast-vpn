@@ -439,7 +439,7 @@
     <string name="chain_hint">چند حالت را پشت سر هم به کار ببرید؛ هر حالت از درون حالت قبلی به سرورش می‌رسد. پیش‌فرض یک حالت تنهاست، چون هر حلقه کمی کندتر می‌کند.</string>
     <string name="chain_inner">به ترتیب، از بیرونی به درونی</string>
     <string name="chain_outer">افزودن حالت بعدی</string>
-    <string name="chain_note">هر حالت فقط یک بار. «مستقیم» فقط اول. WARP (وایرگارد) فقط اول یا بلافاصله بعد از MASQUE، چون UDP لازم دارد. DNS بعد از حالت دیگر فقط با DoH یا DoT. در Xray بعد از حالت دیگر فقط انتقال‌های TCP (TCP، WS، gRPC، XHTTP) کار می‌کنند. برای فایرفاکس حساب لازم است.</string>
+    <string name="chain_note">هر حالت فقط یک بار، جز Xray که با کانفیگ دیگری می‌تواند دوباره بیاید. «مستقیم» فقط اول. WARP (وایرگارد) فقط اول یا بلافاصله بعد از MASQUE، چون UDP لازم دارد. DNS بعد از حالت دیگر فقط با DoH یا DoT. در Xray بعد از حالت دیگر فقط انتقال‌های TCP (TCP، WS، gRPC، XHTTP) کار می‌کنند. برای فایرفاکس حساب لازم است.</string>
 
     <!-- 3.9.1: the network of the address on Home (Iran: the operator, never a city) -->
     <string name="op_mci">همراه اول</string>
@@ -546,6 +546,9 @@
     <string name="chain_move_up">بالا</string>
     <string name="chain_move_down">پایین</string>
     <string name="chain_clear">پاک کردن همه</string>
+    <string name="chain_xray_config">کانفیگ: %1$s</string>
+    <string name="chain_xray_default">کانفیگ انتخاب‌شده در Xray</string>
+    <string name="chain_xray_pick">کانفیگ این حلقه</string>
     <string name="chain_using">ترکیب روشن است و به جای حالت انتخاب‌شده به کار می‌رود.</string>
     <string name="err_chain_failed">ترکیب حالت‌ها برقرار نشد.</string>
     <string name="mode_chain">ترکیب</string>

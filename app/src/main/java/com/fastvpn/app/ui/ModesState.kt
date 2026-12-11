@@ -314,9 +314,9 @@ fun MainViewModel.dropFailedXray() {
 }
 
 // Mode chains: while on and valid, the chain is used instead of the mode.
-fun MainViewModel.setChain(on: Boolean, hops: List<ConnectionMode>) {
+fun MainViewModel.setChain(on: Boolean, hops: List<ConnectionMode>, xray: List<String>? = null) {
     val before = AppSettings.value.chainActive
-    AppSettings.setChain(on, hops)
+    AppSettings.setChain(on, hops, xray)
     if (before || AppSettings.value.chainActive) VpnControl.restartIfRunning(application)
 }
 

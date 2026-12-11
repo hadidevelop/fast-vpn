@@ -3,6 +3,7 @@ package com.fastvpn.app.ui
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
@@ -10,7 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -21,12 +25,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -43,6 +49,7 @@ import com.fastvpn.app.AppSettings
 import com.fastvpn.app.Config
 import com.fastvpn.app.ChainRules
 import com.fastvpn.app.ConnectionMode
+import com.fastvpn.app.XrayConfig
 import com.fastvpn.app.IpCheck
 import com.fastvpn.app.Language
 import com.fastvpn.app.LeakTest
@@ -252,8 +259,25 @@ fun SettingsScreen(
                 }
             }
             val hops = s.chainHops
+            val picks = ChainRules.alignXray(hops, s.chainXray)
+            var pickFor by rememberSaveable { mutableIntStateOf(-1) }
+            // Moves or drops hop i together with its own Xray config.
+            fun swap(i: Int, j: Int) {
+                val l = hops.toMutableList()
+                val p = picks.toMutableList()
+                l[i] = l[j].also { l[j] = l[i] }
+                p[i] = p[j].also { p[j] = p[i] }
+                vm.setChain(true, l, p)
+            }
             SwitchRow(Ic.shieldLock, stringResource(R.string.chain_title), stringResource(R.string.chain_hint), s.chainOn) { on ->
                 vm.setChain(on, hops)
+            }
+            if (pickFor in hops.indices && hops[pickFor] == ConnectionMode.XRAY) {
+                val i = pickFor
+                ChainXrayDialog(s.xrayConfigs, picks[i], onClose = { pickFor = -1 }) { link ->
+                    vm.setChain(true, hops, picks.toMutableList().also { it[i] = link })
+                    pickFor = -1
+                }
             }
             AnimatedVisibility(s.chainOn) {
                 Column(Modifier.padding(16.dp)) {
@@ -263,21 +287,26 @@ fun SettingsScreen(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("${i + 1}. " + chainModeName(m), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                             if (i > 0) {
-                                IconButton(onClick = {
-                                    val l = hops.toMutableList()
-                                    l[i] = l[i - 1].also { l[i - 1] = l[i] }
-                                    vm.setChain(true, l)
-                                }) { Sym(Ic.up, description = stringResource(R.string.chain_move_up)) }
+                                IconButton(onClick = { swap(i, i - 1) }) { Sym(Ic.up, description = stringResource(R.string.chain_move_up)) }
                             }
                             if (i < hops.size - 1) {
-                                IconButton(onClick = {
-                                    val l = hops.toMutableList()
-                                    l[i] = l[i + 1].also { l[i + 1] = l[i] }
-                                    vm.setChain(true, l)
-                                }) { Sym(Ic.down, description = stringResource(R.string.chain_move_down)) }
+                                IconButton(onClick = { swap(i, i + 1) }) { Sym(Ic.down, description = stringResource(R.string.chain_move_down)) }
                             }
-                            IconButton(onClick = { vm.setChain(true, hops.filterIndexed { j, _ -> j != i }) }) {
+                            IconButton(onClick = {
+                                vm.setChain(true, hops.filterIndexed { j, _ -> j != i }, picks.filterIndexed { j, _ -> j != i })
+                            }) {
                                 Sym(Ic.delete, description = stringResource(R.string.remove))
+                            }
+                        }
+                        if (m == ConnectionMode.XRAY) {
+                            val own = ChainRules.xrayFor(picks[i], s.xrayConfigs)
+                            val name = if (own.isEmpty()) {
+                                stringResource(R.string.chain_xray_default)
+                            } else {
+                                s.xrayConfigs.first { it.link == own }.name.ifBlank { own.substringBefore("://") }
+                            }
+                            TextButton(onClick = { pickFor = i }) {
+                                Text(stringResource(R.string.chain_xray_config, name), maxLines = 1)
                             }
                         }
                     }
@@ -294,7 +323,7 @@ fun SettingsScreen(
                         next.chunked(3).forEach { row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { m ->
-                                    OutlinedButton(onClick = { vm.setChain(true, hops + m) }, Modifier.weight(1f)) {
+                                    OutlinedButton(onClick = { vm.setChain(true, hops + m, picks + "") }, Modifier.weight(1f)) {
                                         Text(chainModeName(m), maxLines = 2)
                                     }
                                 }
@@ -520,3 +549,35 @@ private fun LeakRow(title: String, verdict: LeakTest.Verdict, lines: List<String
     }
 }
 
+
+// Chooses the config of one Xray hop of a chain; the first row keeps the
+// config chosen on the Xray screen.
+@Composable
+private fun ChainXrayDialog(configs: List<XrayConfig>, current: String, onClose: () -> Unit, onPick: (String) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.chain_xray_pick)) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                item {
+                    ChainXrayRow(stringResource(R.string.chain_xray_default), current.isEmpty()) { onPick("") }
+                }
+                items(configs, key = { it.link }) { c ->
+                    ChainXrayRow(c.name.ifBlank { c.link.substringBefore("://") }, c.link == current) { onPick(c.link) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun ChainXrayRow(name: String, chosen: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = chosen, onClick = onClick)
+        Text(name, Modifier.weight(1f), maxLines = 2, style = MaterialTheme.typography.bodyLarge)
+    }
+}

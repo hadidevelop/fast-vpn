@@ -39,8 +39,9 @@ import (
 // ModeChain is the session mode of a chain (a stream mode).
 const ModeChain = "chain"
 
-// chainHop is one hop as the app sends it. Xray may name its own config;
-// the other modes take their settings from the request.
+// chainHop is one hop as the app sends it. An Xray hop may name its own
+// config (Xray.Pick), so a chain can hold several Xray hops; the other
+// modes take their settings from the request and appear once.
 type chainHop struct {
 	Mode string   `json:"mode"`
 	Xray *xrayReq `json:"xray,omitempty"`
@@ -112,7 +113,8 @@ func chainCheck(hops []chainHop, req tunRequest) error {
 		if !chainModes[m] {
 			return fmt.Errorf("%q cannot be part of a chain", m)
 		}
-		if seen[m] {
+		// Xray may come more than once, each hop with its own config.
+		if seen[m] && m != ModeXray {
 			return fmt.Errorf("%s is twice in the chain", m)
 		}
 		seen[m] = true
@@ -229,6 +231,25 @@ func pathHop(name string, p streamPath) *hopConn {
 	return &hopConn{name: name, dial: p.Dial, close: p.Close}
 }
 
+// hopXray is the Xray request of one hop: the request's own (its chosen
+// config, or the best of its list), with the hop's config in its place when
+// the hop names one.
+func hopXray(req tunRequest, h chainHop) xrayReq {
+	r := xrayReq{}
+	if req.Xray != nil {
+		r = *req.Xray
+	}
+	if h.Xray != nil {
+		if len(h.Xray.Configs) > 0 {
+			r.Configs = h.Xray.Configs
+		}
+		if h.Xray.Pick != "" {
+			r.Pick = h.Xray.Pick
+		}
+	}
+	return r
+}
+
 // openHop connects one hop, through prev when it is not the first.
 func (s *vpnSession) openHop(ctx context.Context, h chainHop, req tunRequest, prev *hopConn) (*hopConn, error) {
 	var up *socks.Server
@@ -337,18 +358,7 @@ func (s *vpnSession) openHop(ctx context.Context, h chainHop, req tunRequest, pr
 		return tunnelHop("WARP", func() tunnelDialer { return warpTunnelOf(e.Tunnel()) }, e.Close), nil
 
 	case ModeXray:
-		r := xrayReq{}
-		if req.Xray != nil {
-			r = *req.Xray
-		}
-		if h.Xray != nil {
-			if len(h.Xray.Configs) > 0 {
-				r.Configs = h.Xray.Configs
-			}
-			if h.Xray.Pick != "" {
-				r.Pick = h.Xray.Pick
-			}
-		}
+		r := hopXray(req, h)
 		if _, err := upstream(""); err != nil {
 			return nil, err
 		}

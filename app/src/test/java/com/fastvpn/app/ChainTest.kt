@@ -30,7 +30,10 @@ class ChainTest {
     @Test
     fun limits() {
         assertFalse("one mode is no chain", ChainRules.valid(listOf(x)))
-        assertFalse("twice", ChainRules.valid(listOf(x, m, x)))
+        assertFalse("twice", ChainRules.valid(listOf(m, x, m)))
+        assertTrue("xray again", ChainRules.valid(listOf(x, m, x)))
+        assertTrue("xray again", ChainRules.canAdd(listOf(x, m), x))
+        assertFalse(ChainRules.canAdd(listOf(m, x), m))
         assertFalse("direct not first", ChainRules.valid(listOf(x, d)))
         assertFalse("warp needs udp", ChainRules.valid(listOf(x, w)))
         assertFalse("too long", ChainRules.valid(listOf(m, w, x, p, t, f)))
@@ -42,8 +45,18 @@ class ChainTest {
 
     @Test
     fun parseKeepsOrderAndDropsUnknown() {
-        assertEquals(listOf(m, x), ChainRules.parse("MASQUE,XRAY,NOPE,XRAY"))
+        assertEquals(listOf(m, x, x), ChainRules.parse("MASQUE,XRAY,NOPE,XRAY,MASQUE"))
         assertEquals("MASQUE,XRAY", ChainRules.format(listOf(m, x)))
+    }
+
+    @Test
+    fun ownXrayConfigPerHop() {
+        assertEquals(listOf("", "a", "", ""), ChainRules.alignXray(listOf(m, x, p, x), listOf("z", "a")))
+        assertEquals(listOf("", ""), ChainRules.alignXray(listOf(m, x), emptyList()))
+        val configs = listOf(XrayConfig("vless://a", "A"), XrayConfig("vless://b", "B"))
+        assertEquals("vless://b", ChainRules.xrayFor("vless://b", configs))
+        assertEquals("removed config falls back", "", ChainRules.xrayFor("vless://gone", configs))
+        assertEquals("", ChainRules.xrayFor("", configs))
     }
 
     @Test

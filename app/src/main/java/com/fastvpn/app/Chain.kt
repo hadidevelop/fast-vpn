@@ -3,7 +3,8 @@ package com.fastvpn.app
 // Mode chains: two or more modes in a row, the first one talking to the
 // phone's network and each next one reaching its servers through the one
 // before it. Any mode can be at any place, with the same few limits the
-// core checks (core/mobile/chain.go): each mode once, Direct only first,
+// core checks (core/mobile/chain.go): each mode once (Xray may come again,
+// each Xray hop with its own config), Direct only first,
 // WARP (WireGuard needs UDP) first or right after MASQUE, dnstt after
 // another mode only with a DoH or DoT resolver.
 object ChainRules {
@@ -22,7 +23,8 @@ object ChainRules {
 
     // Whether m can be added after hops.
     fun canAdd(hops: List<ConnectionMode>, m: ConnectionMode, dnsttResolver: String = ""): Boolean {
-        if (m !in modes || m in hops || hops.size >= MAX) return false
+        if (m !in modes || hops.size >= MAX) return false
+        if (m in hops && m != ConnectionMode.XRAY) return false
         val prev = hops.lastOrNull()
         return when (m) {
             ConnectionMode.DIRECT -> prev == null
@@ -41,8 +43,21 @@ object ChainRules {
         return true
     }
 
-    fun parse(text: String): List<ConnectionMode> =
-        text.split(',').mapNotNull { n -> ConnectionMode.entries.firstOrNull { it.name == n.trim() } }.filter { it in modes }.distinct()
+    fun parse(text: String): List<ConnectionMode> {
+        val seen = HashSet<ConnectionMode>()
+        return text.split(',').mapNotNull { n -> ConnectionMode.entries.firstOrNull { it.name == n.trim() } }
+            .filter { it in modes && (seen.add(it) || it == ConnectionMode.XRAY) }
+            .take(MAX)
+    }
+
+    // The Xray config of each hop ("" = the chosen config), as long as hops.
+    fun alignXray(hops: List<ConnectionMode>, picks: List<String>): List<String> =
+        hops.indices.map { i -> if (hops[i] == ConnectionMode.XRAY) picks.getOrNull(i).orEmpty() else "" }
+
+    // The config link an Xray hop uses, or "" for the chosen one; a config
+    // removed since then falls back to the chosen one too.
+    fun xrayFor(pick: String, configs: List<XrayConfig>): String =
+        if (pick.isNotBlank() && configs.any { it.link == pick }) pick else ""
 
     fun format(hops: List<ConnectionMode>): String = hops.joinToString(",") { it.name }
 }

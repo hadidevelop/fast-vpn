@@ -427,7 +427,7 @@
     <string name="chain_hint">Use several modes in a row; each one reaches its server through the one before it. A single mode stays the default, since every hop adds delay.</string>
     <string name="chain_inner">In order, from the outermost to the innermost</string>
     <string name="chain_outer">Add the next mode</string>
-    <string name="chain_note">Each mode once. Direct only first. WARP (WireGuard) only first or right after MASQUE, since it needs UDP. DNS after another mode only with DoH or DoT. Xray after another mode works with TCP transports only (TCP, WS, gRPC, XHTTP). Firefox needs an account.</string>
+    <string name="chain_note">Each mode once, except Xray, which can come again with another config. Direct only first. WARP (WireGuard) only first or right after MASQUE, since it needs UDP. DNS after another mode only with DoH or DoT. Xray after another mode works with TCP transports only (TCP, WS, gRPC, XHTTP). Firefox needs an account.</string>
 
     <!-- 3.9.1: the network of the address on Home (Iran: the operator, never a city) -->
     <string name="op_mci">Hamrah-e Avval (MCI)</string>
@@ -533,6 +533,9 @@
     <string name="chain_move_up">Up</string>
     <string name="chain_move_down">Down</string>
     <string name="chain_clear">Clear all</string>
+    <string name="chain_xray_config">Config: %1$s</string>
+    <string name="chain_xray_default">The config chosen in Xray</string>
+    <string name="chain_xray_pick">Config for this hop</string>
     <string name="chain_using">The chain is on and is used instead of the chosen mode.</string>
     <string name="err_chain_failed">The mode chain did not connect.</string>
     <string name="mode_chain">Chain</string>

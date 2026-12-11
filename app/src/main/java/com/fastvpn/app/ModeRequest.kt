@@ -44,7 +44,13 @@ object ModeRequest {
         }
         // A chain: its modes from the outermost to the innermost.
         if (s.chainActive) {
-            j.put("chain", JSONObject().put("hops", JSONArray(s.chainHops.map { JSONObject().put("mode", it.wire) })))
+            val hops = s.chainHops.mapIndexed { i, m ->
+                val hop = JSONObject().put("mode", m.wire)
+                val own = if (m == ConnectionMode.XRAY) ChainRules.xrayFor(s.chainXray.getOrNull(i).orEmpty(), s.xrayConfigs) else ""
+                if (own.isNotEmpty()) hop.put("xray", JSONObject().put("pick", own))
+                hop
+            }
+            j.put("chain", JSONObject().put("hops", JSONArray(hops)))
         }
         return j
     }
