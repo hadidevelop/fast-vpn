@@ -14,10 +14,12 @@ import com.fastvpn.app.VpnControl
 import com.fastvpn.app.XrayConfig
 import com.fastvpn.app.XrayDedup
 import com.fastvpn.app.SubUrl
-import com.fastvpn.app.ChainOuter
 import com.fastvpn.app.XrayPingEvent
 import com.fastvpn.app.XrayResult
 import com.fastvpn.app.ModeRequest
+import com.fastvpn.app.CleanIp
+import com.fastvpn.app.IpConnect
+import com.fastvpn.app.Status
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
@@ -301,11 +303,11 @@ fun MainViewModel.dropFailedXray() {
     AppSettings.updateXrayConfigs { list -> list.filter { (res[it.link]?.ping ?: 1) > 0 } }
 }
 
-// Mode chains: the inner mode becomes the chosen mode.
-fun MainViewModel.setChain(on: Boolean, inner: ConnectionMode, outer: ChainOuter) {
-    AppSettings.setChain(on, inner, outer)
-    if (on) AppSettings.setMode(inner)
-    if (vpn.value.mode == inner || on) VpnControl.restartIfRunning(application)
+// Mode chains: while on and valid, the chain is used instead of the mode.
+fun MainViewModel.setChain(on: Boolean, hops: List<ConnectionMode>) {
+    val before = AppSettings.value.chainActive
+    AppSettings.setChain(on, hops)
+    if (before || AppSettings.value.chainActive) VpnControl.restartIfRunning(application)
 }
 
 // Tor
@@ -385,4 +387,69 @@ object QrCamera {
     fun clear(context: android.content.Context) {
         runCatching { file(context).delete() }
     }
+}
+
+// Connect with one IP (IpConnect): a MASQUE gateway or a WARP endpoint is
+// fixed and its mode chosen; any other address becomes a copy of the chosen
+// Xray config through it (SNI and Host kept), which is then chosen. A chain
+// is turned off so the address is really used.
+fun MainViewModel.connectByIp(text: String) {
+    val t = IpConnect.parse(text)
+    if (vpn.value.status != Status.DISCONNECTED) {
+        say(R.string.mode_locked_while_on)
+        return
+    }
+    val s = settings.value
+    when (t.kind) {
+        IpConnect.Kind.BAD -> say(R.string.ipc_bad)
+        IpConnect.Kind.MASQUE -> {
+            AppSettings.setMasqueEndpoint(t.endpoint)
+            AppSettings.setChain(false, s.chainHops)
+            AppSettings.setMode(ConnectionMode.MASQUE)
+            connect()
+        }
+        IpConnect.Kind.WARP -> {
+            AppSettings.setWarpEndpoint(t.endpoint)
+            AppSettings.setChain(false, s.chainHops)
+            AppSettings.setMode(ConnectionMode.WARP)
+            connect()
+        }
+        IpConnect.Kind.CDN -> viewModelScope.launch {
+            try {
+                EngineCore.ensureStarted(application)
+                val cdn = EngineCore.cfInspect(s.xrayConfigs)
+                val target = cdn.firstOrNull { it.link == s.xrayPick } ?: cdn.firstOrNull()
+                if (target == null) {
+                    say(R.string.ipc_need_config)
+                    return@launch
+                }
+                val port = if (t.port > 0) t.port else target.port.takeIf { it > 0 } ?: 443
+                val links = EngineCore.cfApply(target.link, listOf(CleanIp(t.ip, port, 0)))
+                val made = EngineCore.xrayParse(links.joinToString("\n")).configs.firstOrNull()
+                if (made == null) {
+                    say(R.string.ipc_need_config)
+                    return@launch
+                }
+                val key = XrayDedup.key(made.link)
+                withContext(Dispatchers.IO) {
+                    AppSettings.updateXrayConfigs { list -> listOf(made) + list.filter { XrayDedup.key(it.link) != key } }
+                }
+                AppSettings.setXrayPick(made.link)
+                AppSettings.setChain(false, s.chainHops)
+                AppSettings.setMode(ConnectionMode.XRAY)
+                connect()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                sayError(e)
+            }
+        }
+    }
+}
+
+// Lets MASQUE and WARP pick their gateways again.
+fun MainViewModel.clearFixedIps() {
+    AppSettings.setMasqueEndpoint("")
+    AppSettings.setWarpEndpoint("")
+    say(R.string.ipc_cleared)
 }

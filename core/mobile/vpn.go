@@ -282,11 +282,13 @@ func (s *vpnSession) connect(d *service.Daemon, req tunRequest) error {
 		limits := map[string]time.Duration{ModeTor: torTime + 20*time.Second, ModeXray: xrayTime, ModePsiphon: psiphonTime, ModeDnstt: dnsttTime, ModeSSH: sshTime, ModeDirect: directTime}
 		over := req.Tor != nil && req.Tor.OverMasque
 		limit := limits[s.mode]
-		if req.Chain != nil && req.Chain.Outer != "" {
-			if !chainOK(s.mode, req.Chain.Outer) {
-				return fmt.Errorf("%s cannot go through %s", s.mode, req.Chain.Outer)
+		if hops := req.Chain.hops(s.mode); len(hops) > 0 {
+			if err := chainCheck(hops, req); err != nil {
+				return err
 			}
-			limit += chainOuterTime[req.Chain.Outer]
+			limit = chainTime(hops) + 20*time.Second
+		} else if s.mode == ModeChain {
+			return errors.New("the chain has no modes")
 		}
 		return s.openStream(s.mode, req, limit, over)
 	case s.mode == ModeAuto:
@@ -513,7 +515,7 @@ func (s *vpnSession) reconnect() {
 		if err := s.masque.Connect(ctx); err != nil {
 			s.setState(StateReconnecting, err.Error())
 		}
-	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect:
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect, ModeChain:
 		if s.redo != nil {
 			if err := s.redo(); err != nil {
 				s.setState(StateReconnecting, err.Error())
@@ -552,7 +554,7 @@ func (s *vpnSession) probe() (int64, error) {
 			return 0, errTunnelDown
 		}
 		c, err = t.DialTCP(ctx, netip.MustParseAddrPort(probeAddr))
-	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect:
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect, ModeChain:
 		p := s.currentPath()
 		if p == nil {
 			return 0, errTunnelDown

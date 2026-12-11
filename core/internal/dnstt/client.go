@@ -32,6 +32,15 @@ type Options struct {
 	// SocksUser and SocksPass log in to the server's SOCKS5 proxy.
 	SocksUser string `json:"socks_user,omitempty"`
 	SocksPass string `json:"socks_pass,omitempty"`
+	// Dial, when set, reaches an https:// or tls:// resolver through
+	// another hop (a chain). A udp:// resolver cannot go through one.
+	Dial func(ctx context.Context, target string) (net.Conn, error) `json:"-"`
+}
+
+// Chainable reports whether the resolver can be reached through another hop.
+func (o Options) Chainable() bool {
+	r := strings.TrimSpace(o.Resolver)
+	return strings.HasPrefix(r, "https://") || strings.HasPrefix(r, "tls://")
 }
 
 // DefaultResolver is used when the user gives none.
@@ -58,7 +67,7 @@ type Client struct {
 	opts  Options
 }
 
-func transport(resolver string) (net.Addr, net.PacketConn, error) {
+func transport(resolver string, dial func(ctx context.Context, target string) (net.Conn, error)) (net.Addr, net.PacketConn, error) {
 	if resolver == "" {
 		resolver = DefaultResolver
 	}
@@ -66,6 +75,9 @@ func transport(resolver string) (net.Addr, net.PacketConn, error) {
 	case strings.HasPrefix(resolver, "https://"):
 		rt := http.DefaultTransport.(*http.Transport).Clone()
 		rt.Proxy = nil
+		if dial != nil {
+			rt.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) { return dial(ctx, addr) }
+		}
 		pc, err := NewHTTPPacketConn(rt, resolver, 32)
 		return turbotunnel.DummyAddr{}, pc, err
 	case strings.HasPrefix(resolver, "tls://"):
@@ -73,9 +85,28 @@ func transport(resolver string) (net.Addr, net.PacketConn, error) {
 		if _, _, err := net.SplitHostPort(addr); err != nil {
 			addr = net.JoinHostPort(addr, "853")
 		}
-		pc, err := NewTLSPacketConn(addr, (&tls.Dialer{}).DialContext)
+		dialTLS := (&tls.Dialer{}).DialContext
+		if dial != nil {
+			host, _, _ := net.SplitHostPort(addr)
+			dialTLS = func(ctx context.Context, _, a string) (net.Conn, error) {
+				c, err := dial(ctx, a)
+				if err != nil {
+					return nil, err
+				}
+				tc := tls.Client(c, &tls.Config{ServerName: host})
+				if err := tc.HandshakeContext(ctx); err != nil {
+					c.Close()
+					return nil, err
+				}
+				return tc, nil
+			}
+		}
+		pc, err := NewTLSPacketConn(addr, dialTLS)
 		return turbotunnel.DummyAddr{}, pc, err
 	default:
+		if dial != nil {
+			return nil, nil, errors.New("dnstt: a udp:// resolver cannot go through another hop; use https:// or tls://")
+		}
 		addr := strings.TrimPrefix(resolver, "udp://")
 		if _, _, err := net.SplitHostPort(addr); err != nil {
 			addr = net.JoinHostPort(addr, "53")
@@ -107,7 +138,7 @@ func (c *Client) Connect(ctx context.Context, o Options) error {
 	if mtu < 80 {
 		return fmt.Errorf("dnstt: the domain %s is too long", o.Domain)
 	}
-	remote, pc, err := transport(o.Resolver)
+	remote, pc, err := transport(o.Resolver, o.Dial)
 	if err != nil {
 		return fmt.Errorf("dnstt: resolver: %w", err)
 	}

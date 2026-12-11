@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -29,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -39,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fastvpn.app.AppSettings
 import com.fastvpn.app.Config
-import com.fastvpn.app.ChainOuter
 import com.fastvpn.app.ChainRules
 import com.fastvpn.app.ConnectionMode
 import com.fastvpn.app.IpCheck
@@ -210,45 +211,101 @@ fun SettingsScreen(
             if (avail.xray) NavRow(Ic.bolt, stringResource(R.string.mode_direct), stringResource(R.string.direct_card)) { onMode(ConnectionMode.DIRECT) }
         }
 
-        // Mode chains: one mode carried through another. Firefox mode is in
-        // neither list.
+        // Connect with one IP, as the single-field apps do (IpConnect).
+        SectionTitle(stringResource(R.string.ipc_section))
+        Card {
+            Column(Modifier.padding(16.dp)) {
+                Text(stringResource(R.string.ipc_hint), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+                Spacer(Modifier.height(8.dp))
+                var ipText by rememberSaveable { mutableStateOf("") }
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    OutlinedTextField(
+                        ipText, { ipText = it.trim() }, Modifier.fillMaxWidth(),
+                        placeholder = { Text("162.159.198.2") },
+                        singleLine = true, shape = RoundedCornerShape(14.dp),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.connectByIp(ipText) }, enabled = ipText.isNotBlank()) { Text(stringResource(R.string.ipc_connect)) }
+                    if (s.masqueEndpoint.isNotBlank() || s.warpEndpoint.isNotBlank()) {
+                        OutlinedButton(onClick = { vm.clearFixedIps() }) { Text(stringResource(R.string.ipc_clear)) }
+                    }
+                }
+            }
+        }
+
+        // Mode chains: any modes in a row, each through the one before.
         SectionTitle(stringResource(R.string.chain_section))
         Card {
             val avail by vm.modesState.available.collectAsStateWithLifecycle()
-            val inners = ChainRules.inners.filter {
+            val resolver = s.dnsttResolver.ifBlank { Config.DNSTT_RESOLVER }
+            val usable = ChainRules.modes.filter {
                 when (it) {
-                    ConnectionMode.XRAY -> avail.xray
+                    ConnectionMode.XRAY, ConnectionMode.DIRECT -> avail.xray
                     ConnectionMode.PSIPHON -> avail.psiphon
                     ConnectionMode.TOR -> avail.tor
-                    else -> false
+                    ConnectionMode.DNSTT -> s.dnsttConfigured
+                    ConnectionMode.SSH -> s.sshConfigured
+                    else -> true
                 }
             }
-            SwitchRow(Ic.shieldLock, stringResource(R.string.chain_title), stringResource(R.string.chain_hint), s.chainOn, enabled = inners.isNotEmpty()) { on ->
-                val inner = s.chainInner.takeIf { it in inners } ?: inners.firstOrNull() ?: return@SwitchRow
-                val outer = s.chainOuter.takeIf { ChainRules.ok(inner, it) } ?: ChainRules.outers(inner).first()
-                vm.setChain(on, inner, outer)
+            val hops = s.chainHops
+            SwitchRow(Ic.shieldLock, stringResource(R.string.chain_title), stringResource(R.string.chain_hint), s.chainOn) { on ->
+                vm.setChain(on, hops)
             }
-            AnimatedVisibility(s.chainOn && inners.isNotEmpty()) {
+            AnimatedVisibility(s.chainOn) {
                 Column(Modifier.padding(16.dp)) {
                     Text(stringResource(R.string.chain_inner), style = MaterialTheme.typography.bodyLarge)
                     Spacer(Modifier.height(8.dp))
-                    Choices(
-                        inners.map { it to modeLabel(it) },
-                        s.chainInner,
-                        { inner ->
-                            val outer = s.chainOuter.takeIf { ChainRules.ok(inner, it) } ?: ChainRules.outers(inner).first()
-                            vm.setChain(true, inner, outer)
-                        },
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text(stringResource(R.string.chain_outer), style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(8.dp))
-                    Choices(
-                        ChainRules.outers(s.chainInner).filter { it != ChainOuter.PSIPHON || avail.psiphon }.filter { it != ChainOuter.TOR || avail.tor }
-                            .map { it to chainOuterName(it) },
-                        s.chainOuter,
-                        { vm.setChain(true, s.chainInner, it) },
-                    )
+                    hops.forEachIndexed { i, m ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${i + 1}. " + chainModeName(m), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            if (i > 0) {
+                                IconButton(onClick = {
+                                    val l = hops.toMutableList()
+                                    l[i] = l[i - 1].also { l[i - 1] = l[i] }
+                                    vm.setChain(true, l)
+                                }) { Sym(Ic.up, description = stringResource(R.string.chain_move_up)) }
+                            }
+                            if (i < hops.size - 1) {
+                                IconButton(onClick = {
+                                    val l = hops.toMutableList()
+                                    l[i] = l[i + 1].also { l[i + 1] = l[i] }
+                                    vm.setChain(true, l)
+                                }) { Sym(Ic.down, description = stringResource(R.string.chain_move_down)) }
+                            }
+                            IconButton(onClick = { vm.setChain(true, hops.filterIndexed { j, _ -> j != i }) }) {
+                                Sym(Ic.delete, description = stringResource(R.string.remove))
+                            }
+                        }
+                    }
+                    if (hops.size < 2) {
+                        Text(stringResource(R.string.chain_need_two), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
+                    } else if (!ChainRules.valid(hops, resolver)) {
+                        Text(stringResource(R.string.chain_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    val next = usable.filter { ChainRules.canAdd(hops, it, resolver) }
+                    if (next.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(stringResource(R.string.chain_outer), style = MaterialTheme.typography.bodyLarge)
+                        Spacer(Modifier.height(8.dp))
+                        next.chunked(3).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { m ->
+                                    OutlinedButton(onClick = { vm.setChain(true, hops + m) }, Modifier.weight(1f)) {
+                                        Text(chainModeName(m), maxLines = 2)
+                                    }
+                                }
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                    if (hops.isNotEmpty()) {
+                        OutlinedButton(onClick = { vm.setChain(true, emptyList()) }) { Text(stringResource(R.string.chain_clear)) }
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(stringResource(R.string.chain_note), style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
                 }
@@ -463,10 +520,3 @@ private fun LeakRow(title: String, verdict: LeakTest.Verdict, lines: List<String
     }
 }
 
-@Composable
-private fun modeLabel(m: ConnectionMode): String = when (m) {
-    ConnectionMode.XRAY -> stringResource(R.string.mode_xray)
-    ConnectionMode.PSIPHON -> stringResource(R.string.mode_psiphon)
-    ConnectionMode.TOR -> stringResource(R.string.mode_tor)
-    else -> m.name
-}

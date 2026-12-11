@@ -14,20 +14,49 @@ import (
 )
 
 func TestChainMatrix(t *testing.T) {
-	for _, m := range []string{"firefox", ModeFirefox, ModeAuto, ModeWarp, ModeMasque, ModeDnstt, ModeSSH} {
-		for _, o := range []string{OuterMasque, OuterWarp, OuterPsiphon, OuterTor, "firefox", ModeFirefox} {
-			if chainOK(m, o) {
-				t.Fatalf("%s through %s should not be allowed", m, o)
-			}
+	ok := [][]string{
+		{ModeMasque, ModeXray},
+		{ModeMasque, ModeWarp, ModePsiphon},
+		{ModeFirefox, ModeXray},
+		{ModeXray, ModeFirefox},
+		{ModeTor, ModeXray},
+		{ModeDirect, ModePsiphon, ModeXray},
+		{ModeWarp, ModeXray, ModeFirefox},
+	}
+	bad := [][]string{
+		{ModeXray},
+		{ModeXray, ModeMasque, ModeXray},
+		{ModeXray, ModeDirect},
+		{ModeXray, ModeWarp},
+		{ModeAuto, ModeXray},
+		{ModeMasque, ModeWarp, ModeXray, ModePsiphon, ModeTor, ModeFirefox},
+		{ModeMasque, ModeDnstt},
+		{ModeMasque, ModeSSH},
+	}
+	hops := func(ms []string) []chainHop {
+		var h []chainHop
+		for _, m := range ms {
+			h = append(h, chainHop{Mode: m})
+		}
+		return h
+	}
+	for _, c := range ok {
+		if err := chainCheck(hops(c), tunRequest{}); err != nil {
+			t.Fatalf("%v refused: %v", c, err)
 		}
 	}
-	for _, m := range []string{ModeXray, ModePsiphon, ModeTor} {
-		if chainOK(m, "firefox") || chainOK(m, ModeFirefox) || chainOK(m, m) {
-			t.Fatalf("%s: Firefox or itself allowed as the outer hop", m)
+	for _, c := range bad {
+		if chainCheck(hops(c), tunRequest{}) == nil {
+			t.Fatalf("%v allowed", c)
 		}
 	}
-	if !chainOK(ModeXray, OuterMasque) || !chainOK(ModeXray, OuterWarp) || !chainOK(ModePsiphon, OuterTor) || !chainOK(ModeTor, OuterWarp) {
-		t.Fatal("a supported chain is refused")
+	// The older two-slot form still works.
+	if !chainOK(ModeXray, OuterMasque) || !chainOK(ModePsiphon, OuterTor) || chainOK(ModeFirefox, OuterMasque) || chainOK(ModeXray, ModeXray) {
+		t.Fatal("two-slot form")
+	}
+	c := &chainReq{Outer: OuterWarp}
+	if h := c.hops(ModeXray); len(h) != 2 || h[0].Mode != ModeWarp || h[1].Mode != ModeXray {
+		t.Fatalf("hops of the older form: %v", h)
 	}
 }
 

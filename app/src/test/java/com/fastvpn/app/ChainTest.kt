@@ -2,38 +2,55 @@ package com.fastvpn.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChainTest {
+    private val m = ConnectionMode.MASQUE
+    private val w = ConnectionMode.WARP
+    private val x = ConnectionMode.XRAY
+    private val p = ConnectionMode.PSIPHON
+    private val t = ConnectionMode.TOR
+    private val f = ConnectionMode.FIREFOX
+    private val d = ConnectionMode.DIRECT
+    private val n = ConnectionMode.DNSTT
+
     @Test
-    fun firefoxIsNeverInAChain() {
-        assertFalse(ConnectionMode.FIREFOX in ChainRules.inners)
-        assertTrue(ChainRules.outers(ConnectionMode.FIREFOX).isEmpty())
-        // No outer hop is named after Firefox.
-        assertTrue(ChainOuter.entries.none { it.wire.contains("firefox") || it.name.contains("FIREFOX") })
-        for (m in ConnectionMode.entries) {
-            for (o in ChainRules.outers(m)) assertTrue("$m through $o", m in ChainRules.inners)
-        }
+    fun anyModeAtAnyPlace() {
+        assertTrue(ChainRules.valid(listOf(m, p)))
+        assertTrue(ChainRules.valid(listOf(m, w, p)))
+        assertTrue(ChainRules.valid(listOf(f, x)))
+        assertTrue(ChainRules.valid(listOf(x, f)))
+        assertTrue(ChainRules.valid(listOf(x, t)))
+        assertTrue(ChainRules.valid(listOf(t, x)))
+        assertTrue(ChainRules.valid(listOf(d, p, x)))
+        assertTrue(ChainRules.valid(listOf(w, x, f)))
     }
 
     @Test
-    fun matrix() {
-        assertTrue(ChainRules.ok(ConnectionMode.XRAY, ChainOuter.MASQUE))
-        assertTrue(ChainRules.ok(ConnectionMode.XRAY, ChainOuter.TOR))
-        assertTrue(ChainRules.ok(ConnectionMode.TOR, ChainOuter.WARP))
-        assertFalse(ChainRules.ok(ConnectionMode.TOR, ChainOuter.TOR))
-        assertFalse(ChainRules.ok(ConnectionMode.PSIPHON, ChainOuter.PSIPHON))
-        assertFalse(ChainRules.ok(ConnectionMode.WARP, ChainOuter.MASQUE))
+    fun limits() {
+        assertFalse("one mode is no chain", ChainRules.valid(listOf(x)))
+        assertFalse("twice", ChainRules.valid(listOf(x, m, x)))
+        assertFalse("direct not first", ChainRules.valid(listOf(x, d)))
+        assertFalse("warp needs udp", ChainRules.valid(listOf(x, w)))
+        assertFalse("too long", ChainRules.valid(listOf(m, w, x, p, t, f)))
+        assertFalse("auto is no hop", ChainRules.valid(listOf(ConnectionMode.AUTO, x)))
+        assertFalse("dnstt over udp after another mode", ChainRules.valid(listOf(m, n), "udp://8.8.8.8:53"))
+        assertTrue(ChainRules.valid(listOf(m, n), "https://dns.example/dns-query"))
+        assertTrue(ChainRules.valid(listOf(n, x), "udp://8.8.8.8:53"))
     }
 
     @Test
-    fun activeChainOnlyForItsMode() {
-        val s = SettingsSnapshot(mode = ConnectionMode.XRAY, chainOn = true, chainInner = ConnectionMode.XRAY, chainOuter = ChainOuter.WARP)
-        assertEquals(ChainOuter.WARP, s.activeChain)
-        assertNull(s.copy(mode = ConnectionMode.FIREFOX).activeChain)
-        assertNull(s.copy(chainOn = false).activeChain)
-        assertNull(s.copy(mode = ConnectionMode.TOR, chainInner = ConnectionMode.TOR, chainOuter = ChainOuter.PSIPHON).activeChain)
+    fun parseKeepsOrderAndDropsUnknown() {
+        assertEquals(listOf(m, x), ChainRules.parse("MASQUE,XRAY,NOPE,XRAY"))
+        assertEquals("MASQUE,XRAY", ChainRules.format(listOf(m, x)))
+    }
+
+    @Test
+    fun activeOnlyWhenOnAndValid() {
+        val s = SettingsSnapshot(chainOn = true, chainHops = listOf(m, x))
+        assertTrue(s.chainActive)
+        assertFalse(s.copy(chainOn = false).chainActive)
+        assertFalse(s.copy(chainHops = listOf(x)).chainActive)
     }
 }

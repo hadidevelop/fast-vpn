@@ -8,26 +8,52 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/armanlife/arman-vpn-client/core/internal/logx"
 	"github.com/armanlife/arman-vpn-client/core/internal/masque"
+	"github.com/armanlife/arman-vpn-client/core/internal/netstack"
 	"github.com/armanlife/arman-vpn-client/core/internal/psiphon"
+	"github.com/armanlife/arman-vpn-client/core/internal/service"
 	"github.com/armanlife/arman-vpn-client/core/internal/socks"
 	"github.com/armanlife/arman-vpn-client/core/internal/tor"
+	"github.com/armanlife/arman-vpn-client/core/internal/wgwarp"
 	"github.com/armanlife/arman-vpn-client/core/internal/xray"
 )
 
-// chainReq carries one stream mode (the inner hop: Xray, Psiphon or Tor)
-// through another mode (the outer hop: MASQUE, WARP, Psiphon or Tor). The
-// inner program reaches its servers through a loopback SOCKS5 proxy with
-// a random login, which dials through the outer hop. Firefox mode is in
-// neither slot.
-type chainReq struct {
-	Outer string `json:"outer"`
+// A mode chain carries the traffic through two or more modes in a row.
+// Hops are listed from the outermost (the one that talks to the phone's
+// network) to the innermost (the one the apps' connections leave from).
+// Each hop reaches its own servers through the hop before it: a helper
+// program (Xray, Psiphon, Tor) and the Firefox engine through a loopback
+// SOCKS5 proxy with a random login, the others (MASQUE over HTTP/2, SSH,
+// dnstt over DoH/DoT) through the previous hop's dialer directly. WARP's
+// WireGuard needs UDP, so it can only follow MASQUE, whose tunnel carries
+// it. Direct has no server and only makes sense first.
+//
+// Every hop adds a round trip, so a chain is slower than one mode alone;
+// the app offers it as an option and keeps single modes as the default.
+
+// ModeChain is the session mode of a chain (a stream mode).
+const ModeChain = "chain"
+
+// chainHop is one hop as the app sends it. Xray may name its own config;
+// the other modes take their settings from the request.
+type chainHop struct {
+	Mode string   `json:"mode"`
+	Xray *xrayReq `json:"xray,omitempty"`
 }
 
-// Outer hops.
+// chainReq is the request's chain: Hops, or the older form Outer (one
+// outer hop in front of the request's mode).
+type chainReq struct {
+	Outer string     `json:"outer,omitempty"`
+	Hops  []chainHop `json:"hops,omitempty"`
+}
+
+// Outer hops of the older two-slot form.
 const (
 	OuterMasque  = "masque"
 	OuterWarp    = "warp"
@@ -35,35 +61,112 @@ const (
 	OuterTor     = "tor"
 )
 
-// chainAllowed lists the outer hops each inner mode can go through.
-var chainAllowed = map[string][]string{
-	ModeXray:    {OuterMasque, OuterWarp, OuterPsiphon, OuterTor},
-	ModePsiphon: {OuterMasque, OuterWarp, OuterTor},
-	ModeTor:     {OuterMasque, OuterWarp},
+// chainMax is the most hops a chain may have.
+const chainMax = 5
+
+// chainModes are the modes a chain can use.
+var chainModes = map[string]bool{
+	ModeMasque: true, ModeWarp: true, ModeXray: true, ModePsiphon: true, ModeTor: true,
+	ModeDnstt: true, ModeSSH: true, ModeDirect: true, ModeFirefox: true,
 }
 
-// chainOuterTime is what the outer hop adds to the inner mode's time.
-var chainOuterTime = map[string]time.Duration{
-	OuterMasque:  45 * time.Second,
-	OuterWarp:    45 * time.Second,
-	OuterPsiphon: psiphonTime,
-	OuterTor:     torTime,
+// chainHopTime is how long each hop may take to connect.
+var chainHopTime = map[string]time.Duration{
+	ModeMasque:  45 * time.Second,
+	ModeWarp:    45 * time.Second,
+	ModeXray:    xrayTime,
+	ModePsiphon: psiphonTime,
+	ModeTor:     torTime,
+	ModeDnstt:   dnsttTime,
+	ModeSSH:     sshTime,
+	ModeDirect:  directTime,
+	ModeFirefox: 60 * time.Second,
 }
 
-// chainOK reports whether inner can go through outer.
-func chainOK(inner, outer string) bool {
-	for _, o := range chainAllowed[inner] {
-		if o == outer {
-			return true
+// hops is the chain as a list; mode is the request's mode, the inner hop
+// of the older form.
+func (c *chainReq) hops(mode string) []chainHop {
+	if c == nil {
+		return nil
+	}
+	if len(c.Hops) > 0 {
+		return c.Hops
+	}
+	if c.Outer != "" {
+		return []chainHop{{Mode: c.Outer}, {Mode: mode}}
+	}
+	return nil
+}
+
+// chainCheck reports why a chain cannot run, or nil.
+func chainCheck(hops []chainHop, req tunRequest) error {
+	if len(hops) < 2 {
+		return errors.New("a chain needs at least two modes")
+	}
+	if len(hops) > chainMax {
+		return fmt.Errorf("a chain may have at most %d modes", chainMax)
+	}
+	seen := map[string]bool{}
+	for i, h := range hops {
+		m := h.Mode
+		if !chainModes[m] {
+			return fmt.Errorf("%q cannot be part of a chain", m)
+		}
+		if seen[m] {
+			return fmt.Errorf("%s is twice in the chain", m)
+		}
+		seen[m] = true
+		switch m {
+		case ModeDirect:
+			if i > 0 {
+				return errors.New("Direct can only be the first mode of a chain")
+			}
+		case ModeWarp:
+			if i > 0 && hops[i-1].Mode != ModeMasque {
+				return errors.New("WARP needs UDP: it can be first, or right after MASQUE")
+			}
+		case ModeDnstt:
+			if req.Dnstt == nil || !req.Dnstt.Configured() {
+				return errors.New("dnstt is not set up")
+			}
+			if i > 0 && !req.Dnstt.Chainable() {
+				return errors.New("dnstt after another mode needs a DoH (https://) or DoT (tls://) resolver")
+			}
+		case ModeSSH:
+			if req.SSH == nil || !req.SSH.Configured() {
+				return errors.New("SSH is not set up")
+			}
 		}
 	}
-	return false
+	return nil
 }
 
-// outerHop is a connected outer mode.
-type outerHop struct {
-	name  string
-	dial  socks.DialFunc
+// chainTime is how long the whole chain may take to connect.
+func chainTime(hops []chainHop) time.Duration {
+	var t time.Duration
+	for _, h := range hops {
+		t += chainHopTime[h.Mode]
+	}
+	if t > 8*time.Minute {
+		t = 8 * time.Minute
+	}
+	return t
+}
+
+// chainOK reports whether inner can go through outer (the older form).
+func chainOK(inner, outer string) bool {
+	if inner == ModeFirefox || inner == ModeAuto || outer == ModeAuto || inner == outer {
+		return false
+	}
+	return chainCheck([]chainHop{{Mode: outer}, {Mode: inner}}, tunRequest{}) == nil && streamMode(inner)
+}
+
+// hopConn is one connected hop.
+type hopConn struct {
+	name string
+	dial socks.DialFunc
+	// udp opens UDP flows (MASQUE and WARP tunnels), nil otherwise.
+	udp   wgwarp.DialUDPFunc
 	close func()
 }
 
@@ -105,145 +208,394 @@ func tunnelDial(ctx context.Context, t tunnelDialer, target string) (net.Conn, e
 	return nil, last
 }
 
-// openOuter connects the outer hop.
-func (s *vpnSession) openOuter(ctx context.Context, outer string, req tunRequest) (*outerHop, error) {
-	switch outer {
-	case OuterMasque:
-		e := masqueFor(runDir)
-		if e.Tunnel() == nil {
-			mctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-			h2, h3 := masque.AutoAttempts(e.Options().SNI)
-			err := e.ConnectEach(mctx, append(h2, h3...), 12*time.Second)
-			cancel()
-			if err != nil {
-				e.Close()
-				return nil, fmt.Errorf("MASQUE: %w", err)
+// tunnelHop wraps a MASQUE or WARP tunnel getter as a hop.
+func tunnelHop(name string, get func() tunnelDialer, closeFn func()) *hopConn {
+	return &hopConn{
+		name: name,
+		dial: func(ctx context.Context, t string) (net.Conn, error) { return tunnelDial(ctx, get(), t) },
+		udp: func(dst netip.AddrPort) (net.Conn, error) {
+			t := get()
+			if t == nil {
+				return nil, errTunnelDown
+			}
+			return t.DialUDP(dst)
+		},
+		close: closeFn,
+	}
+}
+
+// pathHop wraps a stream path as a hop.
+func pathHop(name string, p streamPath) *hopConn {
+	return &hopConn{name: name, dial: p.Dial, close: p.Close}
+}
+
+// openHop connects one hop, through prev when it is not the first.
+func (s *vpnSession) openHop(ctx context.Context, h chainHop, req tunRequest, prev *hopConn) (*hopConn, error) {
+	var up *socks.Server
+	// upstream is a loopback SOCKS5 proxy into prev, for helper programs.
+	upstream := func(user string) (*socks.Server, error) {
+		if prev == nil {
+			return nil, nil
+		}
+		var err error
+		if user != "" {
+			_, pass := socks.RandomLogin()
+			up, err = socks.ServeLogin(prev.dial, user, pass)
+		} else {
+			up, err = socks.Serve(prev.dial)
+		}
+		return up, err
+	}
+	withUp := func(hc *hopConn, err error) (*hopConn, error) {
+		if err != nil {
+			if up != nil {
+				up.Close()
+			}
+			return nil, err
+		}
+		if up != nil {
+			inner := hc.close
+			hc.close = func() {
+				inner()
+				up.Close()
 			}
 		}
-		return &outerHop{
-			name:  "MASQUE",
-			dial:  func(ctx context.Context, t string) (net.Conn, error) { return tunnelDial(ctx, e.Tunnel(), t) },
-			close: e.Close,
-		}, nil
-	case OuterWarp:
-		e := warpFor(runDir)
-		if e.Tunnel() == nil {
-			wctx, cancel := context.WithTimeout(ctx, warpConnectTime)
-			err := e.Connect(wctx)
-			cancel()
-			if err != nil {
-				e.Close()
-				return nil, fmt.Errorf("WARP: %w", err)
-			}
-		}
-		return &outerHop{
-			name: "WARP",
-			dial: func(ctx context.Context, t string) (net.Conn, error) {
-				tn := e.Tunnel()
-				if tn == nil {
-					return nil, errTunnelDown
+		return hc, nil
+	}
+
+	switch h.Mode {
+	case ModeMasque:
+		if prev == nil {
+			e := masqueFor(runDir)
+			if e.Tunnel() == nil {
+				mctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+				h2, h3 := masque.AutoAttempts(e.Options().SNI)
+				err := e.ConnectEach(mctx, append(h2, h3...), 12*time.Second)
+				cancel()
+				if err != nil {
+					e.Close()
+					return nil, fmt.Errorf("MASQUE: %w", err)
 				}
-				return tunnelDial(ctx, tn, t)
+			}
+			return tunnelHop("MASQUE", func() tunnelDialer { return tunnelOf(e.Tunnel()) }, e.Close), nil
+		}
+		// HTTP/2 through the previous hop; HTTP/3 would need UDP.
+		e := &masque.Engine{
+			Dir:   filepath.Join(runDir, "masque"),
+			Small: netstack.SmallDevice(),
+			Dial:  func(ctx context.Context, _, addr string) (net.Conn, error) { return prev.dial(ctx, addr) },
+			DialTCP: func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+				return prev.dial(ctx, addr.String())
 			},
-			close: e.Close,
-		}, nil
-	case OuterPsiphon:
-		o := psiphon.Options{}
-		if req.Psiphon != nil {
-			o = *req.Psiphon
 		}
-		o.Upstream = ""
-		p, err := openPsiphon(ctx, o)
+		_ = e.SetOptions(masqueFor(runDir).Options())
+		h2, _ := masque.AutoAttempts(e.Options().SNI)
+		var v4 []masque.Attempt
+		for _, a := range h2 {
+			if !a.IPv6 {
+				v4 = append(v4, a)
+			}
+		}
+		mctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		err := e.ConnectEach(mctx, v4, 15*time.Second)
+		cancel()
 		if err != nil {
-			return nil, err
+			e.Close()
+			return nil, fmt.Errorf("MASQUE: %w", err)
 		}
-		return &outerHop{name: "Psiphon", dial: p.Dial, close: p.Close}, nil
-	case OuterTor:
-		o := torReq{}
-		if req.Tor != nil {
-			o = *req.Tor
+		return tunnelHop("MASQUE", func() tunnelDialer { return tunnelOf(e.Tunnel()) }, e.Close), nil
+
+	case ModeWarp:
+		if prev == nil {
+			e := warpFor(runDir)
+			if e.Tunnel() == nil {
+				wctx, cancel := context.WithTimeout(ctx, warpConnectTime)
+				err := e.Connect(wctx)
+				cancel()
+				if err != nil {
+					e.Close()
+					return nil, fmt.Errorf("WARP: %w", err)
+				}
+			}
+			return tunnelHop("WARP", func() tunnelDialer { return warpTunnelOf(e.Tunnel()) }, e.Close), nil
 		}
-		o.OverMasque = false
-		p, err := s.openTor(ctx, o)
+		if prev.udp == nil {
+			return nil, errors.New("WARP needs UDP from the mode before it")
+		}
+		e := &wgwarp.Engine{
+			Dir:   filepath.Join(runDir, "warp-wg"),
+			Small: netstack.SmallDevice(),
+			Dial:  func(ctx context.Context, _, addr string) (net.Conn, error) { return prev.dial(ctx, addr) },
+		}
+		wctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		err := e.ConnectOver(wctx, prev.udp)
+		cancel()
 		if err != nil {
-			return nil, err
+			e.Close()
+			return nil, fmt.Errorf("WARP: %w", err)
 		}
-		return &outerHop{name: "Tor", dial: p.Dial, close: p.Close}, nil
-	}
-	return nil, fmt.Errorf("%q cannot be an outer hop", outer)
-}
+		return tunnelHop("WARP", func() tunnelDialer { return warpTunnelOf(e.Tunnel()) }, e.Close), nil
 
-// chainPath is an inner stream path whose servers are reached through an
-// outer hop.
-type chainPath struct {
-	inner streamPath
-	up    *socks.Server
-	outer *outerHop
-}
-
-func (p *chainPath) Dial(ctx context.Context, t string) (net.Conn, error) {
-	return p.inner.Dial(ctx, t)
-}
-func (p *chainPath) Close() {
-	p.inner.Close()
-	p.up.Close()
-	p.outer.close()
-}
-func (p *chainPath) Via() string { return p.inner.Via() + " ⟵ " + p.outer.name }
-
-// openChain connects inner through outer.
-func (s *vpnSession) openChain(ctx context.Context, inner, outer string, req tunRequest) (streamPath, error) {
-	if !chainOK(inner, outer) {
-		return nil, fmt.Errorf("%s cannot go through %s", inner, outer)
-	}
-	hop, err := s.openOuter(ctx, outer, req)
-	if err != nil {
-		return nil, err
-	}
-	up, err := socks.Serve(hop.dial)
-	if err != nil {
-		hop.close()
-		return nil, err
-	}
-	fail := func(err error) (streamPath, error) {
-		up.Close()
-		hop.close()
-		return nil, fmt.Errorf("%s through %s: %w", inner, hop.name, err)
-	}
-	var in streamPath
-	switch inner {
 	case ModeXray:
 		r := xrayReq{}
 		if req.Xray != nil {
 			r = *req.Xray
 		}
-		in, err = openXrayWith(ctx, r, xray.RunOptions{Upstream: &xray.Upstream{Addr: up.Addr(), User: up.User, Pass: up.Pass}})
+		if h.Xray != nil {
+			if len(h.Xray.Configs) > 0 {
+				r.Configs = h.Xray.Configs
+			}
+			if h.Xray.Pick != "" {
+				r.Pick = h.Xray.Pick
+			}
+		}
+		if _, err := upstream(""); err != nil {
+			return nil, err
+		}
+		opt := xray.RunOptions{}
+		if up != nil {
+			opt.Upstream = &xray.Upstream{Addr: up.Addr(), User: up.User, Pass: up.Pass}
+		}
+		p, err := openXrayWith(ctx, r, opt)
+		if err != nil {
+			return withUp(nil, fmt.Errorf("Xray: %w", err))
+		}
+		return withUp(pathHop("Xray "+p.Via(), p), nil)
+
 	case ModePsiphon:
 		o := psiphon.Options{}
 		if req.Psiphon != nil {
 			o = *req.Psiphon
 		}
-		o.Upstream = up.User + ":" + up.Pass + "@" + up.Addr()
-		in, err = openPsiphon(ctx, o)
+		o.Upstream = ""
+		if _, err := upstream(""); err != nil {
+			return nil, err
+		}
+		if up != nil {
+			o.Upstream = up.User + ":" + up.Pass + "@" + up.Addr()
+		}
+		p, err := openPsiphon(ctx, o)
+		if err != nil {
+			return withUp(nil, fmt.Errorf("Psiphon: %w", err))
+		}
+		return withUp(pathHop("Psiphon", p), nil)
+
 	case ModeTor:
+		if prev == nil {
+			o := torReq{}
+			if req.Tor != nil {
+				o = *req.Tor
+			}
+			o.OverMasque = false
+			p, err := s.openTor(ctx, o)
+			if err != nil {
+				return nil, fmt.Errorf("Tor: %w", err)
+			}
+			return pathHop("Tor", p), nil
+		}
 		if !tor.Available() {
-			return fail(errors.New("Tor is not in this build"))
+			return nil, errors.New("Tor is not in this build")
+		}
+		if _, err := upstream(""); err != nil {
+			return nil, err
 		}
 		c := &tor.Client{Dir: filepath.Join(runDir, "tor")}
-		err = c.Start(ctx, tor.Config{Upstream: up.Addr(), UpstreamUser: up.User, UpstreamPass: up.Pass, Stall: 60 * time.Second})
-		if err == nil {
-			in = &torPath{c: c}
+		err := c.Start(ctx, tor.Config{Upstream: up.Addr(), UpstreamUser: up.User, UpstreamPass: up.Pass, Stall: 60 * time.Second})
+		if err != nil {
+			return withUp(nil, fmt.Errorf("Tor: %w", err))
+		}
+		return withUp(pathHop("Tor", &torPath{c: c}), nil)
+
+	case ModeDnstt:
+		o := *req.Dnstt
+		if prev != nil {
+			o.Dial = prev.dial
+		}
+		p, err := openDnstt(ctx, o)
+		if err != nil {
+			return nil, err
+		}
+		return pathHop("dnstt", p), nil
+
+	case ModeSSH:
+		o := *req.SSH
+		if prev != nil {
+			o.Dial = prev.dial
+		}
+		p, err := openSSH(ctx, o)
+		if err != nil {
+			return nil, err
+		}
+		return pathHop("SSH", p), nil
+
+	case ModeDirect:
+		o := directReq{}
+		if req.Direct != nil {
+			o = *req.Direct
+		}
+		p, err := openDirect(ctx, o)
+		if err != nil {
+			return nil, err
+		}
+		return pathHop("Direct", p), nil
+
+	case ModeFirefox:
+		return s.openFirefoxHop(ctx, prev)
+	}
+	return nil, fmt.Errorf("%q cannot be part of a chain", h.Mode)
+}
+
+// openFirefoxHop turns the Firefox engine on, through prev when set (the
+// engine's upstream proxy, put back when the hop closes).
+func (s *vpnSession) openFirefoxHop(ctx context.Context, prev *hopConn) (*hopConn, error) {
+	d := daemon()
+	if d == nil {
+		return nil, errors.New("the core does not run")
+	}
+	var up *socks.Server
+	if prev != nil {
+		_, pass := socks.RandomLogin()
+		user, _ := socks.RandomLogin()
+		var err error
+		up, err = socks.ServeLogin(prev.dial, service.ChainUserPrefix+user, pass)
+		if err != nil {
+			return nil, err
+		}
+		if err := d.SetChainUpstream(up.Addr(), up.User, up.Pass); err != nil {
+			up.Close()
+			return nil, fmt.Errorf("Firefox: %w", err)
 		}
 	}
-	if err != nil {
-		return fail(err)
+	closeFn := func() {
+		d.SetOn(false)
+		if up != nil {
+			d.ClearChainUpstream()
+			up.Close()
+		}
 	}
-	p := &chainPath{inner: in, up: up, outer: hop}
+	d.Connect()
+	hc := &hopConn{
+		name: "Firefox",
+		dial: func(ctx context.Context, t string) (net.Conn, error) {
+			type res struct {
+				c   net.Conn
+				err error
+			}
+			ch := make(chan res, 1)
+			go func() {
+				c, err := d.DialShared(t, "chain")
+				ch <- res{c, err}
+			}()
+			select {
+			case r := <-ch:
+				return r.c, r.err
+			case <-ctx.Done():
+				go func() {
+					if r := <-ch; r.c != nil {
+						r.c.Close()
+					}
+				}()
+				return nil, ctx.Err()
+			}
+		},
+		close: closeFn,
+	}
+	// The engine needs a moment to sign its tunnel in; wait for one real
+	// request to pass.
+	var last error
+	for ctx.Err() == nil {
+		pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		_, err := xray.Probe(pctx, hc.dial)
+		cancel()
+		if err == nil {
+			return hc, nil
+		}
+		last = err
+		if !service.IsEngineDown(err) && !errors.Is(err, context.DeadlineExceeded) {
+			logx.Info("chain: Firefox not ready yet err=%s", logx.Err(err))
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
+	closeFn()
+	if last == nil {
+		last = ctx.Err()
+	}
+	return nil, fmt.Errorf("Firefox: %w", last)
+}
+
+// tunnelOf avoids a typed nil in the interface.
+func tunnelOf(t *masque.Tunnel) tunnelDialer {
+	if t == nil {
+		return nil
+	}
+	return t
+}
+
+func warpTunnelOf(t *wgwarp.Tunnel) tunnelDialer {
+	if t == nil {
+		return nil
+	}
+	return t
+}
+
+// chainPath is a connected chain: the last hop carries the connections.
+type chainPath struct {
+	hops []*hopConn
+}
+
+func (p *chainPath) Dial(ctx context.Context, t string) (net.Conn, error) {
+	return p.hops[len(p.hops)-1].dial(ctx, t)
+}
+
+// Close closes the hops from the inside out.
+func (p *chainPath) Close() {
+	for i := len(p.hops) - 1; i >= 0; i-- {
+		p.hops[i].close()
+	}
+}
+
+// Via names the hops from the inside out: "Xray ⟵ MASQUE".
+func (p *chainPath) Via() string {
+	names := make([]string, 0, len(p.hops))
+	for i := len(p.hops) - 1; i >= 0; i-- {
+		names = append(names, p.hops[i].name)
+	}
+	return strings.Join(names, " ⟵ ")
+}
+
+// openChainHops connects the hops in order, each through the one before.
+func (s *vpnSession) openChainHops(ctx context.Context, hops []chainHop, req tunRequest) (streamPath, error) {
+	if err := chainCheck(hops, req); err != nil {
+		return nil, err
+	}
+	p := &chainPath{}
+	var prev *hopConn
+	for i, h := range hops {
+		s.step.Store(fmt.Sprintf("chain %d/%d %s", i+1, len(hops), h.Mode))
+		hctx, cancel := context.WithTimeout(ctx, chainHopTime[h.Mode])
+		hc, err := s.openHop(hctx, h, req, prev)
+		cancel()
+		if err != nil {
+			p.Close()
+			return nil, fmt.Errorf("chain hop %d (%s): %w", i+1, h.Mode, err)
+		}
+		logx.Info("chain: hop %d/%d up mode=%s", i+1, len(hops), h.Mode)
+		p.hops = append(p.hops, hc)
+		prev = hc
+	}
 	if err := checkPath(ctx, p); err != nil {
 		p.Close()
-		return nil, fmt.Errorf("%s through %s: %w", inner, hop.name, err)
+		return nil, fmt.Errorf("chain %s: %w", p.Via(), err)
 	}
 	return p, nil
+}
+
+// openChain connects inner through outer (the older two-slot form).
+func (s *vpnSession) openChain(ctx context.Context, inner, outer string, req tunRequest) (streamPath, error) {
+	return s.openChainHops(ctx, []chainHop{{Mode: outer}, {Mode: inner}}, req)
 }
 
 // chainDNSNext picks the next of tunnelDNS for each attempt.
@@ -274,3 +626,4 @@ func chainResolver(t tunnelDialer) *net.Resolver {
 // streamOnly hides any PacketConn methods, so the resolver always speaks
 // DNS over TCP on it.
 type streamOnly struct{ net.Conn }
+

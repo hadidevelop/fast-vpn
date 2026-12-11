@@ -165,9 +165,13 @@ fun HomeScreen(
         (ConnectionMode.TOR to stringResource(R.string.mode_tor)).takeIf { avail.tor },
     )
     val modes = recommended + yours + advanced + (ConnectionMode.WARP to "$cloudflare · WireGuard")
-    // A chain shows its outer hop beside the mode: "Xray ⟵ MASQUE".
-    val modeName = modes.firstOrNull { it.first == settings.mode }?.second.orEmpty() +
-        (settings.activeChain?.let { " ⟵ " + chainOuterName(it) } ?: "")
+    // A chain shows its modes from the inside out: "Xray ⟵ MASQUE".
+    val chainNames = settings.chainHops.reversed().map { chainModeName(it) }
+    val modeName = if (settings.chainActive) {
+        chainNames.joinToString(" ⟵ ")
+    } else {
+        modes.firstOrNull { it.first == settings.mode }?.second.orEmpty()
+    }
 
     // Exit location: the live one while connected, else the chosen one.
     val live = vpn.status == Status.CONNECTED && vpn.mode == settings.mode && vpn.server.isNotBlank()
@@ -851,11 +855,17 @@ private fun ErrorDetails(text: String, onDismissError: () -> Unit) {
 }
 
 @Composable
-internal fun chainOuterName(o: com.fastvpn.app.ChainOuter): String = when (o) {
-    com.fastvpn.app.ChainOuter.MASQUE -> stringResource(R.string.mode_masque)
-    com.fastvpn.app.ChainOuter.WARP -> stringResource(R.string.mode_warp_short)
-    com.fastvpn.app.ChainOuter.PSIPHON -> stringResource(R.string.mode_psiphon)
-    com.fastvpn.app.ChainOuter.TOR -> stringResource(R.string.mode_tor)
+internal fun chainModeName(m: ConnectionMode): String = when (m) {
+    ConnectionMode.MASQUE -> stringResource(R.string.mode_masque)
+    ConnectionMode.WARP -> stringResource(R.string.mode_warp_short)
+    ConnectionMode.XRAY -> stringResource(R.string.mode_xray)
+    ConnectionMode.PSIPHON -> stringResource(R.string.mode_psiphon)
+    ConnectionMode.TOR -> stringResource(R.string.mode_tor)
+    ConnectionMode.DNSTT -> stringResource(R.string.mode_dnstt_short)
+    ConnectionMode.SSH -> stringResource(R.string.mode_ssh)
+    ConnectionMode.DIRECT -> stringResource(R.string.mode_direct_short)
+    ConnectionMode.FIREFOX -> stringResource(R.string.mode_firefox_short)
+    ConnectionMode.AUTO -> stringResource(R.string.mode_auto)
 }
 
 // Where the address is, as the chip reads it: the country and the network,

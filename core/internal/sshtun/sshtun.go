@@ -45,6 +45,8 @@ type Options struct {
 	Payload string `json:"payload,omitempty"`
 	// HostKey is the server key's SHA256 fingerprint; empty takes any.
 	HostKey string `json:"host_key,omitempty"`
+	// Dial, when set, carries the connection through another hop (a chain).
+	Dial func(ctx context.Context, target string) (net.Conn, error) `json:"-"`
 }
 
 // Configured reports whether the options can connect.
@@ -106,8 +108,14 @@ func open(ctx context.Context, o Options) (net.Conn, error) {
 	if o.ProxyHost != "" && o.ProxyPort > 0 {
 		addr = net.JoinHostPort(o.ProxyHost, strconv.Itoa(o.ProxyPort))
 	}
-	d := net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
-	c, err := d.DialContext(ctx, "tcp", addr)
+	var c net.Conn
+	var err error
+	if o.Dial != nil {
+		c, err = o.Dial(ctx, addr)
+	} else {
+		d := net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+		c, err = d.DialContext(ctx, "tcp", addr)
+	}
 	if err != nil {
 		return nil, err
 	}

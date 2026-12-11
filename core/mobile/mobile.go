@@ -109,6 +109,7 @@ func Start(dataDir string, on bool) error {
 	// Each Android user gets its own listener, protected by its local token.
 	d.UsePrivateDashboard()
 	d.KeepNoDestinations()
+	d.ClearStaleChainUpstream()
 	if err := listenForTun(paths.Dir); err != nil {
 		stopDiagnostics(paths.Dir)
 		return err

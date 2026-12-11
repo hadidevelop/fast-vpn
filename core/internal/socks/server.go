@@ -43,11 +43,16 @@ func RandomLogin() (string, string) {
 // Serve listens on 127.0.0.1 with a random login and connects each
 // request through dial.
 func Serve(dial DialFunc) (*Server, error) {
+	u, p := RandomLogin()
+	return ServeLogin(dial, u, p)
+}
+
+// ServeLogin is Serve with a given login.
+func ServeLogin(dial DialFunc, u, p string) (*Server, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
-	u, p := RandomLogin()
 	s := &Server{ln: ln, User: u, Pass: p, dial: dial, open: map[net.Conn]struct{}{}}
 	s.wg.Add(1)
 	go s.loop()

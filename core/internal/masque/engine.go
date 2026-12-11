@@ -21,6 +21,9 @@ type Engine struct {
 	Small bool
 	// Dial is used for the WARP API; nil uses the system's.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// DialTCP, when set, carries the HTTP/2 connection through another hop
+	// (a chain); gateways are then not scanned.
+	DialTCP DialTCPFunc
 
 	mu      sync.Mutex
 	id      *Identity
@@ -101,7 +104,7 @@ func (e *Engine) identity(ctx context.Context) (*Identity, error) {
 
 // open connects one gateway the attempt's way and checks real traffic.
 func (e *Engine) open(ctx context.Context, id *Identity, ep netip.AddrPort, a Attempt) (*Tunnel, time.Duration, error) {
-	t, err := Open(ctx, id, ep, a, e.Small, nil)
+	t, err := Open(ctx, id, ep, a, e.Small, e.DialTCP)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -209,7 +212,7 @@ func (e *Engine) try(ctx context.Context, id *Identity, opts Options, a Attempt)
 		lastErr = fmt.Errorf("%s %s: %w", a, ep, err)
 		logx.Info("MASQUE: try failed attempt=%s endpoint=%s err=%s", a, ep, logx.Err(err))
 	}
-	if opts.Endpoint != "" {
+	if opts.Endpoint != "" || e.DialTCP != nil {
 		return false, lastErr
 	}
 	cands := Candidates(a, scanSize, nil, first...)

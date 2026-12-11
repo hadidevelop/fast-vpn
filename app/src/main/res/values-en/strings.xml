@@ -424,10 +424,10 @@
     <string name="public_subs_warn_ok">I understand, turn on</string>
     <string name="chain_section">Combine modes</string>
     <string name="chain_title">Combine modes</string>
-    <string name="chain_hint">Carry one mode through another, for example Xray through MASQUE.</string>
-    <string name="chain_inner">Inner mode (final hop)</string>
-    <string name="chain_outer">Outer mode (the way to the server)</string>
-    <string name="chain_note">The inner mode reaches its servers through the outer mode. The connection gets slower. For Xray only TCP transports (TCP, WS, gRPC, XHTTP) work this way. Firefox mode is not part of combinations.</string>
+    <string name="chain_hint">Use several modes in a row; each one reaches its server through the one before it. A single mode stays the default, since every hop adds delay.</string>
+    <string name="chain_inner">In order, from the outermost to the innermost</string>
+    <string name="chain_outer">Add the next mode</string>
+    <string name="chain_note">Each mode once. Direct only first. WARP (WireGuard) only first or right after MASQUE, since it needs UDP. DNS after another mode only with DoH or DoT. Xray after another mode works with TCP transports only (TCP, WS, gRPC, XHTTP). Firefox needs an account.</string>
 
     <!-- 3.9.1: the network of the address on Home (Iran: the operator, never a city) -->
     <string name="op_mci">Hamrah-e Avval (MCI)</string>
@@ -529,4 +529,18 @@
     <string name="cleanip_added">%1$d configs with a clean IP added to the Xray list</string>
     <string name="cleanip_already">These configs are already in the list</string>
     <string name="cleanip_none">No working IP found. Try a full scan or other ports.</string>
+    <string name="chain_need_two">Pick at least two modes.</string>
+    <string name="chain_move_up">Up</string>
+    <string name="chain_move_down">Down</string>
+    <string name="chain_clear">Clear all</string>
+    <string name="chain_using">The chain is on and is used instead of the chosen mode.</string>
+    <string name="err_chain_failed">The mode chain did not connect.</string>
+    <string name="mode_chain">Chain</string>
+    <string name="ipc_section">Connect with one IP</string>
+    <string name="ipc_hint">Give just one IP (type it or take it from the scanners). A Cloudflare MASQUE or WARP IP connects with no server at all; any other IP is used as a clean CDN IP for the chosen Xray config, SNI and Host kept.</string>
+    <string name="ipc_connect">Connect</string>
+    <string name="ipc_clear">Remove fixed IPs</string>
+    <string name="ipc_bad">That is not a valid IP. Example: 162.159.198.2 or 188.114.97.3:2408</string>
+    <string name="ipc_need_config">For a CDN IP, first add and choose an Xray config behind Cloudflare (ws, grpc, httpupgrade or xhttp).</string>
+    <string name="ipc_cleared">MASQUE and WARP pick the best IP by themselves again.</string>
 </resources>

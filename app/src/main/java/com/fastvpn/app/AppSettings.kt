@@ -37,9 +37,6 @@ data class XrayConfig(val link: String, val name: String, val protocol: String =
 // MASQUE transport: auto, HTTP/2 or HTTP/3.
 enum class MasqueTransport(val wire: String) { AUTO("auto"), H2("h2"), H3("h3") }
 
-// The outer hop of a mode chain (ChainRules). Firefox mode is never one.
-enum class ChainOuter(val wire: String) { MASQUE("masque"), WARP("warp"), PSIPHON("psiphon"), TOR("tor") }
-
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class Language { SYSTEM, FA, EN }
@@ -70,6 +67,9 @@ data class SettingsSnapshot(
     val warpEndpoint: String = "",
     val masqueSni: String = Config.MASQUE_SNI,
     val masqueTransport: MasqueTransport = MasqueTransport.AUTO,
+    // A fixed MASQUE gateway (address:port), set by Connect with an IP;
+    // empty lets the core pick and scan.
+    val masqueEndpoint: String = "",
     val sharePort: Int = Config.SHARE_PORT,
     val shareUser: String = "",
     val sharePass: String = "",
@@ -109,10 +109,10 @@ data class SettingsSnapshot(
     val sshPayload: String = "",
     val sshHostKey: String = "",
     val ipCheck: IpCheck = IpCheck.ALL,
-    // A mode chain: chainInner (Xray, Psiphon or Tor) through chainOuter.
+    // A mode chain (ChainRules): the modes from the outermost to the
+    // innermost. While on and valid it is used instead of the chosen mode.
     val chainOn: Boolean = false,
-    val chainInner: ConnectionMode = ConnectionMode.XRAY,
-    val chainOuter: ChainOuter = ChainOuter.MASQUE,
+    val chainHops: List<ConnectionMode> = emptyList(),
     // TLS fragment for every Xray config that sets none of its own.
     val xrayFragment: Boolean = false,
     // The fragment lengths: A (Irancell's firewall) or B; Direct uses it too.
@@ -120,9 +120,9 @@ data class SettingsSnapshot(
     // What Auto connected with last, per network (NetOperator.key).
     val autoMemory: Map<String, String> = emptyMap(),
 ) {
-    // The chain in use for the chosen mode, or null.
-    val activeChain: ChainOuter?
-        get() = chainOuter.takeIf { chainOn && mode == chainInner && ChainRules.ok(chainInner, chainOuter) }
+    // Whether the chain is used for the next connection.
+    val chainActive: Boolean
+        get() = chainOn && ChainRules.valid(chainHops, dnsttResolver.ifBlank { Config.DNSTT_RESOLVER })
 
     // Every subscription address to download: the user's, then the public ones on.
     val allSubs: List<String>
@@ -193,6 +193,7 @@ object AppSettings {
         mozLocationName = prefs.getString("moz_location_name", "").orEmpty(),
         mozFastest = prefs.getBoolean("moz_fastest", false),
         warpEndpoint = prefs.getString("warp_endpoint", "").orEmpty(),
+        masqueEndpoint = prefs.getString("masque_endpoint", "").orEmpty(),
         masqueSni = prefs.getString("masque_sni", null)?.takeIf { it.isNotBlank() } ?: Config.MASQUE_SNI,
         masqueTransport = enumOf("masque_transport", MasqueTransport.AUTO),
         sharePort = prefs.getInt("share_port", Config.SHARE_PORT),
@@ -228,12 +229,19 @@ object AppSettings {
         sshHostKey = prefs.getString("ssh_host_key", "").orEmpty(),
         ipCheck = enumOf("ip_check", IpCheck.ALL),
         chainOn = prefs.getBoolean("chain_on", false),
-        chainInner = enumOf("chain_inner", ConnectionMode.XRAY).takeIf { it in ChainRules.inners } ?: ConnectionMode.XRAY,
-        chainOuter = enumOf("chain_outer", ChainOuter.MASQUE),
+        chainHops = readChainHops(),
         xrayFragment = prefs.getBoolean("xray_fragment", false),
         fragmentB = prefs.getBoolean("fragment_b", false),
         autoMemory = readMemory(prefs.getString("auto_memory", null)),
     )
+
+    // The hops, or the two-slot chain of 3.11 (inner through outer).
+    private fun readChainHops(): List<ConnectionMode> {
+        prefs.getString("chain_hops", null)?.let { return ChainRules.parse(it) }
+        val inner = prefs.getString("chain_inner", null) ?: return emptyList()
+        val outer = prefs.getString("chain_outer", null) ?: return emptyList()
+        return ChainRules.parse("$outer,$inner")
+    }
 
     private fun readMemory(text: String?): Map<String, String> {
         if (text.isNullOrBlank()) return emptyMap()
@@ -293,6 +301,7 @@ object AppSettings {
     fun setSplitMode(m: SplitMode) = edit { putString("split_mode", m.name) }
     fun setSplitApps(apps: Set<String>) = edit { putStringSet("split_apps", apps) }
     fun setWarpEndpoint(ep: String) = edit { putString("warp_endpoint", ep) }
+    fun setMasqueEndpoint(ep: String) = edit { putString("masque_endpoint", ep.trim()) }
     fun setMasqueSni(sni: String) = edit { putString("masque_sni", sni.trim().lowercase()) }
     fun setMasqueTransport(t: MasqueTransport) = edit { putString("masque_transport", t.name) }
     fun setMozLocation(code: String, name: String) = edit {
@@ -333,10 +342,9 @@ object AppSettings {
     fun setPublicSubsWarned() = edit { putBoolean("public_subs_warned", true) }
     fun setSubsUpdatedAt(t: Long) = edit { putLong("subs_updated_at", t) }
 
-    fun setChain(on: Boolean, inner: ConnectionMode, outer: ChainOuter) = edit {
-        putBoolean("chain_on", on && ChainRules.ok(inner, outer))
-        putString("chain_inner", inner.name)
-        putString("chain_outer", outer.name)
+    fun setChain(on: Boolean, hops: List<ConnectionMode>) = edit {
+        putBoolean("chain_on", on)
+        putString("chain_hops", ChainRules.format(hops))
     }
 
     fun setXrayFragment(on: Boolean) = edit { putBoolean("xray_fragment", on) }

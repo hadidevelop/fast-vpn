@@ -436,10 +436,10 @@
     <string name="public_subs_warn_ok">متوجه شدم، روشن کن</string>
     <string name="chain_section">ترکیب حالت‌ها</string>
     <string name="chain_title">ترکیب حالت‌ها</string>
-    <string name="chain_hint">یک حالت را از درون حالت دیگری عبور دهید؛ مثلاً Xray از راه MASQUE.</string>
-    <string name="chain_inner">حالت درونی (مقصد نهایی)</string>
-    <string name="chain_outer">حالت بیرونی (مسیر رسیدن به سرور)</string>
-    <string name="chain_note">حالت درونی سرورهایش را از راه حالت بیرونی می‌بیند. اتصال کندتر می‌شود. در Xray فقط انتقال‌های TCP (مثل TCP، WS، gRPC، XHTTP) از این راه کار می‌کنند. حالت Firefox در ترکیب نیست.</string>
+    <string name="chain_hint">چند حالت را پشت سر هم به کار ببرید؛ هر حالت از درون حالت قبلی به سرورش می‌رسد. پیش‌فرض یک حالت تنهاست، چون هر حلقه کمی کندتر می‌کند.</string>
+    <string name="chain_inner">به ترتیب، از بیرونی به درونی</string>
+    <string name="chain_outer">افزودن حالت بعدی</string>
+    <string name="chain_note">هر حالت فقط یک بار. «مستقیم» فقط اول. WARP (وایرگارد) فقط اول یا بلافاصله بعد از MASQUE، چون UDP لازم دارد. DNS بعد از حالت دیگر فقط با DoH یا DoT. در Xray بعد از حالت دیگر فقط انتقال‌های TCP (TCP، WS، gRPC، XHTTP) کار می‌کنند. برای فایرفاکس حساب لازم است.</string>
 
     <!-- 3.9.1: the network of the address on Home (Iran: the operator, never a city) -->
     <string name="op_mci">همراه اول</string>
@@ -542,4 +542,18 @@
     <string name="cleanip_added">%1$d کانفیگ با آی‌پی تمیز به فهرست Xray اضافه شد</string>
     <string name="cleanip_already">این کانفیگ‌ها از قبل در فهرست هستند</string>
     <string name="cleanip_none">هیچ آی‌پی سالمی پیدا نشد. اسکن کامل یا پورت‌های دیگر را امتحان کنید.</string>
+    <string name="chain_need_two">دست کم دو حالت انتخاب کنید.</string>
+    <string name="chain_move_up">بالا</string>
+    <string name="chain_move_down">پایین</string>
+    <string name="chain_clear">پاک کردن همه</string>
+    <string name="chain_using">ترکیب روشن است و به جای حالت انتخاب‌شده به کار می‌رود.</string>
+    <string name="err_chain_failed">ترکیب حالت‌ها برقرار نشد.</string>
+    <string name="mode_chain">ترکیب</string>
+    <string name="ipc_section">اتصال با یک آی‌پی</string>
+    <string name="ipc_hint">فقط یک آی‌پی بدهید (تایپ کنید یا از اسکنرها بردارید). آی‌پی MASQUE یا WARP کلودفلر بدون هیچ سروری وصل می‌شود؛ آی‌پی دیگر به‌عنوان آی‌پی تمیز CDN روی کانفیگ Xray انتخاب‌شده می‌نشیند و SNI و Host همان می‌ماند.</string>
+    <string name="ipc_connect">وصل شو</string>
+    <string name="ipc_clear">برداشتن آی‌پی‌های ثابت</string>
+    <string name="ipc_bad">این آی‌پی درست نیست. نمونه: 162.159.198.2 یا 188.114.97.3:2408</string>
+    <string name="ipc_need_config">برای آی‌پی CDN اول یک کانفیگ Xray پشت کلودفلر (ws، grpc، httpupgrade یا xhttp) اضافه و انتخاب کنید.</string>
+    <string name="ipc_cleared">MASQUE و WARP دوباره خودشان بهترین آی‌پی را پیدا می‌کنند.</string>
 </resources>

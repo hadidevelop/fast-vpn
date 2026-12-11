@@ -1,19 +1,50 @@
 package com.fastvpn.app
 
-// Which modes can be combined: an inner stream mode carried through an
-// outer one. The same table is in the core (core/mobile/chain.go). Firefox
-// mode is in neither slot, and nothing here offers it.
+// Mode chains: two or more modes in a row, the first one talking to the
+// phone's network and each next one reaching its servers through the one
+// before it. Any mode can be at any place, with the same few limits the
+// core checks (core/mobile/chain.go): each mode once, Direct only first,
+// WARP (WireGuard needs UDP) first or right after MASQUE, dnstt after
+// another mode only with a DoH or DoT resolver.
 object ChainRules {
-    val inners = listOf(ConnectionMode.XRAY, ConnectionMode.PSIPHON, ConnectionMode.TOR)
+    const val MAX = 5
 
-    fun outers(inner: ConnectionMode): List<ChainOuter> = when (inner) {
-        ConnectionMode.XRAY -> listOf(ChainOuter.MASQUE, ChainOuter.WARP, ChainOuter.PSIPHON, ChainOuter.TOR)
-        ConnectionMode.PSIPHON -> listOf(ChainOuter.MASQUE, ChainOuter.WARP, ChainOuter.TOR)
-        ConnectionMode.TOR -> listOf(ChainOuter.MASQUE, ChainOuter.WARP)
-        else -> emptyList()
+    // The modes a chain can use, in the order the builder offers them.
+    val modes = listOf(
+        ConnectionMode.MASQUE, ConnectionMode.WARP, ConnectionMode.XRAY, ConnectionMode.PSIPHON,
+        ConnectionMode.TOR, ConnectionMode.DNSTT, ConnectionMode.SSH, ConnectionMode.DIRECT, ConnectionMode.FIREFOX,
+    )
+
+    fun dnsttChainable(resolver: String): Boolean {
+        val r = resolver.trim()
+        return r.startsWith("https://") || r.startsWith("tls://")
     }
 
-    fun ok(inner: ConnectionMode, outer: ChainOuter): Boolean = outer in outers(inner)
+    // Whether m can be added after hops.
+    fun canAdd(hops: List<ConnectionMode>, m: ConnectionMode, dnsttResolver: String = ""): Boolean {
+        if (m !in modes || m in hops || hops.size >= MAX) return false
+        val prev = hops.lastOrNull()
+        return when (m) {
+            ConnectionMode.DIRECT -> prev == null
+            ConnectionMode.WARP -> prev == null || prev == ConnectionMode.MASQUE
+            ConnectionMode.DNSTT -> prev == null || dnsttChainable(dnsttResolver)
+            else -> true
+        }
+    }
+
+    // Whether the whole list can run as it is.
+    fun valid(hops: List<ConnectionMode>, dnsttResolver: String = ""): Boolean {
+        if (hops.size < 2 || hops.size > MAX) return false
+        for (i in hops.indices) {
+            if (!canAdd(hops.subList(0, i), hops[i], dnsttResolver)) return false
+        }
+        return true
+    }
+
+    fun parse(text: String): List<ConnectionMode> =
+        text.split(',').mapNotNull { n -> ConnectionMode.entries.firstOrNull { it.name == n.trim() } }.filter { it in modes }.distinct()
+
+    fun format(hops: List<ConnectionMode>): String = hops.joinToString(",") { it.name }
 }
 
 // Two configs are the same when their links differ only in the name after #.

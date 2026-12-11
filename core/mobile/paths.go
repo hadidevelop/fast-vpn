@@ -43,7 +43,7 @@ const (
 
 func streamMode(m string) bool {
 	switch m {
-	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect:
+	case ModeTor, ModeXray, ModePsiphon, ModeDnstt, ModeSSH, ModeDirect, ModeChain:
 		return true
 	}
 	return false
@@ -395,10 +395,11 @@ func openSSH(ctx context.Context, o sshtun.Options) (streamPath, error) {
 // session's path; redo reconnects it the same way.
 func (s *vpnSession) openStream(mode string, req tunRequest, limit time.Duration, overMasque bool) error {
 	// A chain: this mode carried through another (never in Auto).
-	chained := !s.auto && req.Chain != nil && req.Chain.Outer != ""
+	hops := req.Chain.hops(mode)
+	chained := !s.auto && len(hops) > 0
 	open := func(ctx context.Context) (streamPath, error) {
 		if chained {
-			return s.openChain(ctx, mode, req.Chain.Outer, req)
+			return s.openChainHops(ctx, hops, req)
 		}
 		switch mode {
 		case ModeTor:

@@ -97,6 +97,9 @@ type engineState struct {
 // stopped, waiting for an account, or restarting after a settings change.
 type Daemon struct {
 	paths DataPaths
+	// chainPrev keeps the user's network settings while a mode chain
+	// sends the engine through another hop (chain_upstream.go), under mu.
+	chainPrev *config.Network
 	// The last passed connection test logged (testPassRepeats), under mu.
 	testPassPlace string
 	testPassAt    time.Time

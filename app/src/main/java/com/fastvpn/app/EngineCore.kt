@@ -61,7 +61,7 @@ sealed interface PingEvent {
 }
 
 // MASQUE settings sent with the TUN descriptor.
-data class MasqueOptions(val sni: String, val transport: String)
+data class MasqueOptions(val sni: String, val transport: String, val endpoint: String = "")
 
 data class MasqueInfo(
     val connected: Boolean,
@@ -633,7 +633,7 @@ object EngineCore {
                 if (masque != null) {
                     req.put(
                         "masque",
-                        JSONObject().put("sni", masque.sni).put("transport", masque.transport)
+                        JSONObject().put("sni", masque.sni).put("transport", masque.transport).put("endpoint", masque.endpoint)
                             .put("prefer_ipv6", true).put("iran", true),
                     )
                 }

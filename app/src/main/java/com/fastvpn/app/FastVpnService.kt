@@ -238,7 +238,20 @@ class FastVpnService : VpnService() {
         val s = AppSettings.value
         var routes: IranRoutes? = null
         var firefoxReady = false
-        when (mode) {
+        // A chain runs as a stream mode in the core, whatever mode is chosen.
+        val chain = s.chainActive
+        val tunMode = if (chain) ConnectionMode.DIRECT else mode
+        if (chain) {
+            if (ConnectionMode.DNSTT in s.chainHops && !s.dnsttConfigured) return Ended(R.string.err_dnstt_not_set, retry = false)
+            if (ConnectionMode.SSH in s.chainHops && !s.sshConfigured) return Ended(R.string.err_ssh_not_set, retry = false)
+            if (ConnectionMode.FIREFOX in s.chainHops) {
+                if (EngineCore.accounts().none { it.enabled }) return Ended(R.string.err_no_account, retry = false)
+                runCatching { EngineCore.setIranDirect(s.bypassIran) }
+                EngineCore.command("net 1")
+            }
+            if (ConnectionMode.WARP in s.chainHops) runCatching { EngineCore.warpEndpoint(s.warpEndpoint) }
+            if (s.bypassIran) routes = runCatching { EngineCore.iranRoutes() }.getOrNull()
+        } else when (mode) {
             ConnectionMode.FIREFOX -> {
                 if (EngineCore.accounts().none { it.enabled }) return Ended(R.string.err_no_account, retry = false)
                 runCatching { EngineCore.setIranDirect(s.bypassIran) }
@@ -266,21 +279,23 @@ class FastVpnService : VpnService() {
             rebuildTun = false
             // The new interface first, then the old one closed: Android moves
             // the traffic to the new TUN, so nothing leaks in between.
-            val fresh = establishTun(mode, routes) ?: return Ended(R.string.err_vpn_permission, retry = false)
+            val fresh = establishTun(tunMode, routes) ?: return Ended(R.string.err_vpn_permission, retry = false)
             val old = tun
             tun = fresh
             runCatching { old?.close() }
         }
         rebuildTun = false
-        val pfd = tun ?: establishTun(mode, routes)?.also { tun = it }
+        val pfd = tun ?: establishTun(tunMode, routes)?.also { tun = it }
             ?: return Ended(R.string.err_vpn_permission, retry = false)
         watchNetwork()
-        val mtu = if (mode.tunnel) Config.MTU_WARP else Config.MTU_FIREFOX
-        val masque = MasqueOptions(s.masqueSni, s.masqueTransport.wire)
+        val mtu = if (tunMode.tunnel) Config.MTU_WARP else Config.MTU_FIREFOX
+        val masque = MasqueOptions(s.masqueSni, s.masqueTransport.wire, s.masqueEndpoint)
         // The Xray configs are read apart from the main thread at start.
         AppSettings.awaitConfigs()
         network = NetOperator.key(this)
-        EngineCore.sendTun(this, pfd, mode.wire, mtu, masque, firefoxReady, ModeRequest.of(AppSettings.value, network))?.let { err ->
+        val wire = if (chain) "chain" else mode.wire
+        EngineCore.sendTun(this, pfd, wire, mtu, masque, firefoxReady, ModeRequest.of(AppSettings.value, network))?.let { err ->
+            if (chain) return Ended(R.string.err_chain_failed, err)
             val res = when (mode) {
                 ConnectionMode.WARP -> R.string.err_warp_failed
                 ConnectionMode.MASQUE -> R.string.err_masque_failed
