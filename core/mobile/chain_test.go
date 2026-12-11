@@ -176,3 +176,43 @@ func TestTunnelDialResolvesThroughTunnel(t *testing.T) {
 		t.Fatalf("dialed %v", d.dialed)
 	}
 }
+
+type udpTunnel struct{ got netip.AddrPort }
+
+func (u *udpTunnel) DialTCP(context.Context, netip.AddrPort) (net.Conn, error) {
+	return nil, errors.New("no tcp")
+}
+func (u *udpTunnel) DialUDP(dst netip.AddrPort) (net.Conn, error) {
+	u.got = dst
+	a, b := net.Pipe()
+	b.Close()
+	return a, nil
+}
+
+func TestChainUDP(t *testing.T) {
+	u := &udpTunnel{}
+	tcpOnly := &hopConn{name: "Xray", dial: func(context.Context, string) (net.Conn, error) { return nil, errors.New("x") }, close: func() {}}
+	masque := tunnelHop("MASQUE", func() tunnelDialer { return u }, func() {})
+
+	p := &chainPath{hops: []*hopConn{tcpOnly, masque}}
+	if !p.CarriesUDP() {
+		t.Fatal("a chain ending in MASQUE carries UDP")
+	}
+	c, err := p.DialUDP(context.Background(), "1.2.3.4:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if u.got != netip.MustParseAddrPort("1.2.3.4:443") {
+		t.Fatalf("dialed %v", u.got)
+	}
+
+	q := &chainPath{hops: []*hopConn{masque, tcpOnly}}
+	if q.CarriesUDP() {
+		t.Fatal("a chain ending in Xray carries TCP only")
+	}
+	if _, err := q.DialUDP(context.Background(), "1.2.3.4:443"); !errors.Is(err, errNoUDP) {
+		t.Fatalf("got %v", err)
+	}
+	var _ udpPath = p
+}

@@ -168,7 +168,10 @@ type hopConn struct {
 	name string
 	dial socks.DialFunc
 	// udp opens UDP flows (MASQUE and WARP tunnels), nil otherwise.
-	udp   wgwarp.DialUDPFunc
+	udp wgwarp.DialUDPFunc
+	// udpTo opens a UDP flow to host:port, a name looked up through the
+	// hop itself; nil when the hop carries no UDP.
+	udpTo func(ctx context.Context, target string) (net.Conn, error)
 	close func()
 }
 
@@ -210,6 +213,41 @@ func tunnelDial(ctx context.Context, t tunnelDialer, target string) (net.Conn, e
 	return nil, last
 }
 
+// tunnelUDP opens a UDP flow to host:port through a WARP or MASQUE
+// tunnel, a name looked up through the tunnel as in tunnelDial.
+func tunnelUDP(ctx context.Context, t tunnelDialer, target string) (net.Conn, error) {
+	if t == nil {
+		return nil, errTunnelDown
+	}
+	host, portText, err := net.SplitHostPort(target)
+	if err != nil {
+		return nil, err
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil || port == 0 {
+		return nil, fmt.Errorf("bad port %q", portText)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return t.DialUDP(netip.AddrPortFrom(ip.Unmap(), uint16(port)))
+	}
+	addrs, err := chainResolver(t).LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	if len(addrs) == 0 {
+		return nil, errors.New("no address for " + host)
+	}
+	// IPv4 first: the tunnels' IPv6 is not always routed.
+	pick := addrs[0]
+	for _, a := range addrs {
+		if a.Unmap().Is4() {
+			pick = a
+			break
+		}
+	}
+	return t.DialUDP(netip.AddrPortFrom(pick.Unmap(), uint16(port)))
+}
+
 // tunnelHop wraps a MASQUE or WARP tunnel getter as a hop.
 func tunnelHop(name string, get func() tunnelDialer, closeFn func()) *hopConn {
 	return &hopConn{
@@ -222,6 +260,7 @@ func tunnelHop(name string, get func() tunnelDialer, closeFn func()) *hopConn {
 			}
 			return t.DialUDP(dst)
 		},
+		udpTo: func(ctx context.Context, target string) (net.Conn, error) { return tunnelUDP(ctx, get(), target) },
 		close: closeFn,
 	}
 }
@@ -560,6 +599,25 @@ func (p *chainPath) Dial(ctx context.Context, t string) (net.Conn, error) {
 	return p.hops[len(p.hops)-1].dial(ctx, t)
 }
 
+// udpPath is a stream path that also carries UDP flows.
+type udpPath interface {
+	CarriesUDP() bool
+	DialUDP(ctx context.Context, target string) (net.Conn, error)
+}
+
+// CarriesUDP reports whether the innermost hop carries UDP: a chain that
+// ends in MASQUE or WARP. Others carry TCP only (and DNS, answered by the
+// session), and apps fall back to TCP as in the single stream modes.
+func (p *chainPath) CarriesUDP() bool { return p.hops[len(p.hops)-1].udpTo != nil }
+
+func (p *chainPath) DialUDP(ctx context.Context, t string) (net.Conn, error) {
+	last := p.hops[len(p.hops)-1]
+	if last.udpTo == nil {
+		return nil, errNoUDP
+	}
+	return last.udpTo(ctx, t)
+}
+
 // Close closes the hops from the inside out.
 func (p *chainPath) Close() {
 	for i := len(p.hops) - 1; i >= 0; i-- {
@@ -636,4 +694,3 @@ func chainResolver(t tunnelDialer) *net.Resolver {
 // streamOnly hides any PacketConn methods, so the resolver always speaks
 // DNS over TCP on it.
 type streamOnly struct{ net.Conn }
-

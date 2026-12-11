@@ -510,8 +510,24 @@ func (h *streamHandler) DialTCP(ctx context.Context, _, dst netip.AddrPort) (net
 	return p.Dial(dctx, target)
 }
 
-func (h *streamHandler) DialUDP(context.Context, netip.AddrPort, netip.AddrPort) (netstack.PacketConn, error) {
-	return nil, errNoUDP
+// DialUDP carries UDP only when the path does (a chain ending in MASQUE or
+// WARP); the other stream modes refuse it and apps fall back to TCP.
+func (h *streamHandler) DialUDP(ctx context.Context, _, dst netip.AddrPort) (netstack.PacketConn, error) {
+	up, ok := h.s.currentPath().(udpPath)
+	if !ok || !up.CarriesUDP() {
+		return nil, errNoUDP
+	}
+	target, ok := h.s.fake.Target(dst)
+	if !ok {
+		return nil, errForgotten
+	}
+	dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	c, err := up.DialUDP(dctx, target)
+	if err != nil {
+		return nil, err
+	}
+	return connPacket{c}, nil
 }
 
 func (h *streamHandler) DNS(q []byte) ([]byte, error) { return h.s.fake.Answer(q) }
