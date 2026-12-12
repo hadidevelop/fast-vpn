@@ -101,6 +101,15 @@ data class SettingsSnapshot(
     val dnsttResolver: String = "",
     val dnsttSocksUser: String = "",
     val dnsttSocksPass: String = "",
+    // dnstt servers (TunnelProfile) and the default one, whose settings are
+    // the dnstt* fields above; the resolver list with its last figures;
+    // which server the tunnel figures were measured for; and whether a
+    // connect spreads its queries over several resolvers.
+    val tunnelProfiles: List<TunnelProfile> = emptyList(),
+    val tunnelDefault: String = "",
+    val dnsResolvers: List<DnsResolver> = emptyList(),
+    val dnsTestedFor: String = "",
+    val dnsParallel: Boolean = true,
     // The AmneziaWG .conf as imported (private prefs).
     val awgConf: String = "",
     val sshHost: String = "",
@@ -137,6 +146,11 @@ data class SettingsSnapshot(
         get() = (xraySubs + Config.PUBLIC_SUBS.filter { it.id in publicSubs }.map { it.url }).distinct()
 
     val dnsttConfigured: Boolean get() = dnsttDomain.isNotBlank() && dnsttPubKey.isNotBlank()
+    val defaultProfile: TunnelProfile? get() = tunnelProfiles.firstOrNull { it.id == tunnelDefault } ?: tunnelProfiles.firstOrNull()
+
+    // Whether the resolver list's tunnel figures are for the default server.
+    val dnsTunnelTested: Boolean
+        get() = defaultProfile != null && dnsTestedFor == defaultProfile?.id && dnsResolvers.any { it.tunnel != TunnelCheck.UNTESTED }
     val awgConfigured: Boolean get() = AwgConf.parse(awgConf) != null
     val sshConfigured: Boolean get() = sshHost.isNotBlank() && sshUser.isNotBlank() && (sshPass.isNotEmpty() || sshKey.isNotBlank())
 }
@@ -166,6 +180,7 @@ object AppSettings {
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         secret = context.applicationContext.getSharedPreferences("private", Context.MODE_PRIVATE)
         migrateSubs()
+        migrateDns()
         ensureShareLogin()
         _state.value = read()
         io.execute {
@@ -225,6 +240,11 @@ object AppSettings {
         dnsttResolver = prefs.getString("dnstt_resolver", "").orEmpty(),
         dnsttSocksUser = secret.getString("dnstt_socks_user", "").orEmpty(),
         dnsttSocksPass = secret.getString("dnstt_socks_pass", "").orEmpty(),
+        tunnelProfiles = readProfiles(secret.getString("dns_profiles", null)),
+        tunnelDefault = prefs.getString("dns_profile_default", "").orEmpty(),
+        dnsResolvers = readResolvers(prefs.getString("dns_resolvers", null)),
+        dnsTestedFor = prefs.getString("dns_tested_for", "").orEmpty(),
+        dnsParallel = prefs.getBoolean("dns_parallel", true),
         awgConf = secret.getString("awg_conf", "").orEmpty(),
         sshHost = prefs.getString("ssh_host", "").orEmpty(),
         sshPort = prefs.getInt("ssh_port", 22),
@@ -279,6 +299,114 @@ object AppSettings {
         if (hadFree) e.putStringSet("public_subs", Config.PUBLIC_SUBS.filter { it.url in Config.FREE_SUBS }.map { it.id }.toSet())
         e.putBoolean("subs_migrated_39", true).apply()
     }
+
+    // 3.13: the one dnstt server of before becomes the first profile, and
+    // its resolver the first entry of the list.
+    private fun migrateDns() {
+        if (prefs.getBoolean("dns_migrated_313", false)) return
+        val domain = prefs.getString("dnstt_domain", "").orEmpty()
+        val key = prefs.getString("dnstt_pubkey", "").orEmpty()
+        if (domain.isNotBlank() && key.isNotBlank()) {
+            val p = TunnelProfile(
+                id = (domain + key.take(8)).hashCode().toUInt().toString(16), name = domain, domain = domain, pubkey = key,
+                user = secret.getString("dnstt_socks_user", "").orEmpty(), pass = secret.getString("dnstt_socks_pass", "").orEmpty(),
+            )
+            secret.edit().putString("dns_profiles", writeProfiles(listOf(p))).apply()
+            prefs.edit().putString("dns_profile_default", p.id).apply()
+        }
+        val r = DnsTunnel.normalize(prefs.getString("dnstt_resolver", "").orEmpty())
+        if (r != null) prefs.edit().putString("dns_resolvers", writeResolvers(listOf(DnsResolver(r)))).apply()
+        prefs.edit().putBoolean("dns_migrated_313", true).apply()
+    }
+
+    private fun readProfiles(text: String?): List<TunnelProfile> {
+        if (text.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val a = JSONArray(text)
+            (0 until a.length()).map {
+                val o = a.getJSONObject(it)
+                TunnelProfile(
+                    o.getString("id"), o.optString("name"), o.getString("domain"), o.getString("pubkey"),
+                    o.optString("user"), o.optString("pass"), o.optString("resolver"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeProfiles(list: List<TunnelProfile>): String = JSONArray().apply {
+        list.forEach {
+            put(
+                JSONObject().put("id", it.id).put("name", it.name).put("domain", it.domain).put("pubkey", it.pubkey)
+                    .put("user", it.user).put("pass", it.pass).put("resolver", it.resolver),
+            )
+        }
+    }.toString()
+
+    private fun readResolvers(text: String?): List<DnsResolver> {
+        if (text.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val a = JSONArray(text)
+            (0 until a.length()).map {
+                val o = a.getJSONObject(it)
+                DnsResolver(
+                    o.getString("a"), o.optLong("ms"),
+                    runCatching { TunnelCheck.valueOf(o.optString("t")) }.getOrDefault(TunnelCheck.UNTESTED), o.optLong("tms"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun writeResolvers(list: List<DnsResolver>): String = JSONArray().apply {
+        list.forEach { put(JSONObject().put("a", it.address).put("ms", it.ms).put("t", it.tunnel.name).put("tms", it.tunnelMs)) }
+    }.toString()
+
+    // The default server's settings go to the dnstt* fields every connect reads.
+    private fun SharedPreferences.Editor.activeProfile(p: TunnelProfile?) {
+        putString("dns_profile_default", p?.id.orEmpty())
+        putString("dnstt_domain", p?.domain.orEmpty())
+        putString("dnstt_pubkey", p?.pubkey.orEmpty())
+    }
+
+    // Adds servers (one with the same id is replaced); the first added
+    // becomes the default when there was none, or when makeDefault.
+    fun addProfiles(add: List<TunnelProfile>, makeDefault: Boolean) {
+        if (add.isEmpty()) return
+        val cur = value.tunnelProfiles
+        val ids = add.map { it.id }.toSet()
+        val next = cur.filter { it.id !in ids } + add
+        val def = if (makeDefault || value.defaultProfile == null || cur.none { it.id == value.tunnelDefault }) add.first() else value.defaultProfile
+        val chosen = next.firstOrNull { it.id == def?.id }
+        secret.edit().putString("dns_profiles", writeProfiles(next))
+            .putString("dnstt_socks_user", chosen?.user.orEmpty()).putString("dnstt_socks_pass", chosen?.pass.orEmpty()).apply()
+        edit { activeProfile(chosen) }
+    }
+
+    fun setDefaultProfile(id: String) {
+        val p = value.tunnelProfiles.firstOrNull { it.id == id } ?: return
+        secret.edit().putString("dnstt_socks_user", p.user).putString("dnstt_socks_pass", p.pass).apply()
+        edit { activeProfile(p) }
+    }
+
+    fun removeProfile(id: String) {
+        val next = value.tunnelProfiles.filter { it.id != id }
+        val def = if (value.tunnelDefault == id) next.firstOrNull() else value.defaultProfile
+        secret.edit().putString("dns_profiles", writeProfiles(next))
+            .putString("dnstt_socks_user", def?.user.orEmpty()).putString("dnstt_socks_pass", def?.pass.orEmpty()).apply()
+        edit {
+            activeProfile(def)
+            if (value.dnsTestedFor == id) putString("dns_tested_for", "")
+        }
+    }
+
+    fun setResolvers(list: List<DnsResolver>, testedFor: String? = null) = edit {
+        putString("dns_resolvers", writeResolvers(list.takeLast(DnsTunnel.KEEP)))
+        if (testedFor != null) putString("dns_tested_for", testedFor)
+    }
+
+    // The resolver a connect goes through first.
+    fun pickResolver(address: String) = edit { putString("dnstt_resolver", address) }
+
+    fun setDnsParallel(on: Boolean) = edit { putBoolean("dns_parallel", on) }
 
     private fun readConfigs(text: String?): List<XrayConfig> {
         if (text.isNullOrBlank()) return emptyList()

@@ -10,6 +10,12 @@ A free VPN for Android with these modes:
 - **DNS tunnel (dnstt)**, **SSH** (direct, HTTP payload, TLS SNI, WebSocket) and **AmneziaWG** (standard .conf) with your own server.
 - **Direct**: no server, TLS fragmented straight to the sites.
 
+The DNS tunnel needs only a resolver IP once a dnstt server is imported: the
+DNS screen keeps a list of resolvers, a scanner finds the ones that pass the
+tunnel on the user's network (Iranian ISP and public resolvers, or any range),
+and tapping one connects. To run a server: `server/README.md`
+(one-line setup, `server/dnstt-setup.sh`).
+
 Any two to five of these can be chained, each through the one before
 (`core/mobile/chain.go`), and **Connect with one IP** connects through a single
 Cloudflare MASQUE/WARP IP or a clean CDN IP for an Xray config.

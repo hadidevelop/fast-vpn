@@ -62,7 +62,7 @@ import com.fastvpn.app.XrayResult
 
 // A text field for names, keys and addresses: always left to right.
 @Composable
-private fun LtrField(
+internal fun LtrField(
     value: String,
     onChange: (String) -> Unit,
     label: String,
@@ -92,7 +92,7 @@ private fun LtrField(
 }
 
 @Composable
-private fun Muted(text: String) {
+internal fun Muted(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted)
 }
 
@@ -430,40 +430,6 @@ fun PsiphonScreen(vm: MainViewModel, onBack: () -> Unit) {
             Config.PSIPHON_REGIONS.forEach { r ->
                 val label = if (r.isEmpty()) stringResource(R.string.psiphon_best) else Countries.label(LocalContext.current, r, "", r)
                 PickRow(label, "", s.psiphonRegion == r) { vm.setPsiphonRegion(r) }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-fun DnsttScreen(vm: MainViewModel, onBack: () -> Unit) {
-    val s by vm.settings.collectAsStateWithLifecycle()
-    var domain by rememberSaveable { mutableStateOf(s.dnsttDomain) }
-    var key by rememberSaveable { mutableStateOf(s.dnsttPubKey) }
-    var resolver by rememberSaveable { mutableStateOf(s.dnsttResolver) }
-    var user by rememberSaveable { mutableStateOf(s.dnsttSocksUser) }
-    var pass by rememberSaveable { mutableStateOf(s.dnsttSocksPass) }
-    Page(stringResource(R.string.mode_dnstt), onBack) {
-        Muted(stringResource(R.string.dnstt_hint))
-        SectionTitle(stringResource(R.string.dnstt_server))
-        Card {
-            Column(Modifier.padding(16.dp)) {
-                LtrField(domain, { domain = it.trim() }, stringResource(R.string.dnstt_domain), "t.example.com")
-                LtrField(key, { key = it.trim() }, stringResource(R.string.dnstt_pubkey), "64 hex")
-                LtrField(resolver, { resolver = it.trim() }, stringResource(R.string.dnstt_resolver), Config.DNSTT_RESOLVER)
-                Muted(stringResource(R.string.dnstt_resolver_hint))
-                Spacer(Modifier.height(6.dp))
-                Text(stringResource(R.string.dnstt_presets), style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(4.dp))
-                Config.DNSTT_RESOLVERS.forEach { r ->
-                    PickRow(r.address, stringResource(r.note), resolver == r.address) { resolver = r.address }
-                }
-                Spacer(Modifier.height(8.dp))
-                LtrField(user, { user = it }, stringResource(R.string.dnstt_socks_user))
-                LtrField(pass, { pass = it }, stringResource(R.string.dnstt_socks_pass), password = true)
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = { vm.saveDnstt(domain, key, resolver, user, pass) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.save)) }
             }
         }
         Spacer(Modifier.height(24.dp))

@@ -924,6 +924,74 @@ object EngineCore {
         }
     }
 
+    // The resolver scan (POST /api/mobile/dnsscan, core dnsscan): NDJSON,
+    // {type: start, total}, {type: found, result} per answering resolver,
+    // {type: progress, done, ok, tunnel, total}, last {type: result,
+    // results}. targets take addresses, CIDR ranges and a.b.c.x patterns;
+    // seeds name built-in groups (iran, iran_ranges, public); with a domain
+    // each resolver also gets a dnstt poll. Cancelling stops the scan.
+    suspend fun dnsScanStream(
+        targets: List<String>, seeds: List<String>, domain: String, onEvent: (DnsScanEvent) -> Unit,
+    ): List<DnsResolver> = withContext(Dispatchers.IO) {
+        if (base.isEmpty()) throw EngineException("Engine core is not running")
+        val c = URL("$base/api/mobile/dnsscan").openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        val closer = onCancel { c.disconnect() }
+        try {
+            c.requestMethod = "POST"
+            c.connectTimeout = 5_000
+            c.readTimeout = 60_000
+            c.setRequestProperty("X-Local-Token", token)
+            c.setRequestProperty("Accept", "application/x-ndjson, application/json")
+            c.setRequestProperty("Content-Type", "application/json")
+            c.doOutput = true
+            val body = JSONObject().put("targets", JSONArray(targets)).put("seeds", JSONArray(seeds)).put("domain", domain)
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            if (code >= 400) {
+                val text = c.errorStream?.use { it.readBytes().decodeToString() }.orEmpty()
+                val msg = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
+                throw EngineException(msg.ifBlank { "HTTP $code" }, code)
+            }
+            var result: List<DnsResolver>? = null
+            BufferedReader(InputStreamReader(c.inputStream, Charsets.UTF_8)).use { r ->
+                while (true) {
+                    ensureActive()
+                    val line = r.readLine() ?: break
+                    if (line.isBlank()) continue
+                    val j = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                    when (j.optString("type")) {
+                        "start" -> onEvent(DnsScanEvent.Start(j.optInt("total"), j.optBoolean("tunnel")))
+                        "found" -> j.optJSONObject("result")?.let { onEvent(DnsScanEvent.Found(dnsResolver(it))) }
+                        "progress" -> onEvent(DnsScanEvent.Progress(DnsProgress(j.optInt("done"), j.optInt("ok"), j.optInt("tunnel"), j.optInt("total"))))
+                        "result" -> {
+                            val a = j.optJSONArray("results") ?: JSONArray()
+                            val list = (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::dnsResolver) }
+                            result = list
+                            onEvent(DnsScanEvent.Done(list))
+                        }
+                        "error" -> throw EngineException(j.optString("error").ifBlank { "scan failed" })
+                    }
+                }
+            }
+            ensureActive()
+            result ?: throw EngineException("scan ended without a result")
+        } finally {
+            closer.dispose()
+            c.disconnect()
+        }
+    }
+
+    private fun dnsResolver(o: JSONObject) = DnsResolver(
+        o.optString("resolver"),
+        o.optLong("ms", -1).let { if (it == 0L) 1L else it },
+        when (o.optString("tunnel")) {
+            "ok" -> TunnelCheck.OK
+            "fail" -> TunnelCheck.FAIL
+            else -> TunnelCheck.UNTESTED
+        },
+        o.optLong("tunnel_ms"),
+    )
+
     private fun cleanIp(o: JSONObject) = CleanIp(
         o.optString("ip"), o.optInt("port"), o.optLong("ms", -1), o.optLong("tcp_ms"), o.optLong("tls_ms"), o.optString("colo"),
     )

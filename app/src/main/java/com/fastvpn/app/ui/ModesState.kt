@@ -21,6 +21,7 @@ import com.fastvpn.app.ModeRequest
 import com.fastvpn.app.CleanIp
 import com.fastvpn.app.IpConnect
 import com.fastvpn.app.AetherLink
+import com.fastvpn.app.DnsTunnel
 import com.fastvpn.app.Status
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -90,6 +91,14 @@ fun MainViewModel.importXrayText(text: String) {
         say(R.string.xray_clipboard_empty)
         return
     }
+    // DNS tunnel server links go to the DNS screen's servers.
+    if (text.lines().any { DnsTunnel.isLink(it) }) {
+        importTunnelText(text.lines().filter { DnsTunnel.isLink(it) }.joinToString("\n"))
+        val rest = text.lines().filterNot { DnsTunnel.isLink(it) }.joinToString("\n")
+        if (rest.isBlank()) return
+        importXrayText(rest)
+        return
+    }
     // aether:// links set up MASQUE or WARP instead of adding a config.
     val aether = text.lines().firstOrNull { AetherLink.isAether(it) }
     if (aether != null) {
@@ -128,6 +137,11 @@ fun MainViewModel.importXrayFile(uri: Uri) {
 
 // Reads a QR code from a picture the user picked; done runs after.
 fun MainViewModel.importXrayQr(uri: Uri, done: () -> Unit = {}) {
+    readQr(uri, done) { importXrayText(it) }
+}
+
+// Decodes the QR code in a picture and hands its text to onText.
+internal fun MainViewModel.readQr(uri: Uri, done: () -> Unit = {}, onText: (String) -> Unit) {
     viewModelScope.launch {
         val text = withContext(Dispatchers.Default) {
             runCatching {
@@ -156,7 +170,7 @@ fun MainViewModel.importXrayQr(uri: Uri, done: () -> Unit = {}) {
             }.getOrNull()
         }
         withContext(Dispatchers.IO) { runCatching(done) }
-        if (text.isNullOrBlank()) say(R.string.xray_no_qr) else importXrayText(text)
+        if (text.isNullOrBlank()) say(R.string.xray_no_qr) else onText(text)
     }
 }
 
@@ -350,27 +364,6 @@ fun MainViewModel.fetchTorBridges() {
 fun MainViewModel.setPsiphonRegion(region: String) {
     AppSettings.setPsiphonRegion(region)
     restartIf(ConnectionMode.PSIPHON)
-}
-
-fun MainViewModel.saveDnstt(domain: String, pubkey: String, resolver: String, user: String, pass: String) {
-    val d = domain.trim().trimEnd('.')
-    val k = pubkey.trim()
-    if (d.isNotEmpty() && (!d.contains('.') || d.any { it == ' ' || it == '/' })) {
-        say(R.string.dnstt_bad_domain)
-        return
-    }
-    if (k.isNotEmpty() && !(k.length == 64 && k.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' })) {
-        say(R.string.dnstt_bad_key)
-        return
-    }
-    val r = resolver.trim()
-    if (r.isNotEmpty() && !(r.startsWith("udp://") || r.startsWith("https://") || r.startsWith("tls://"))) {
-        say(R.string.dnstt_bad_resolver)
-        return
-    }
-    AppSettings.setDnstt(d, k, r, user, pass)
-    say(R.string.saved)
-    restartIf(ConnectionMode.DNSTT)
 }
 
 fun MainViewModel.saveSsh(s: SettingsSnapshot) {

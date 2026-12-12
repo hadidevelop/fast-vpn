@@ -26,11 +26,20 @@ object ModeRequest {
         s.autoMemory[network]?.let { j.put("auto_first", it) }
         j.put("psiphon", JSONObject().put("region", s.psiphonRegion))
         if (s.dnsttConfigured) {
+            // The resolver tapped, else the best of the list; the other
+            // working ones follow as fallbacks (and share the load when
+            // parallel is on).
+            val chosen = s.dnsttResolver.ifBlank {
+                DnsTunnel.fallback(s.dnsResolvers, "", s.dnsTunnelTested).firstOrNull()
+                    ?: s.dnsResolvers.firstOrNull()?.address ?: Config.DNSTT_RESOLVER
+            }
             j.put(
                 "dnstt",
                 JSONObject().put("domain", s.dnsttDomain).put("pubkey", s.dnsttPubKey)
-                    .put("resolver", s.dnsttResolver.ifBlank { Config.DNSTT_RESOLVER })
-                    .put("socks_user", s.dnsttSocksUser).put("socks_pass", s.dnsttSocksPass),
+                    .put("resolver", chosen)
+                    .put("socks_user", s.dnsttSocksUser).put("socks_pass", s.dnsttSocksPass)
+                    .put("resolvers", JSONArray(DnsTunnel.fallback(s.dnsResolvers, chosen, s.dnsTunnelTested)))
+                    .put("parallel", s.dnsParallel),
             )
         }
         if (s.sshConfigured) {
