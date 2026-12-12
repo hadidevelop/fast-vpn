@@ -1,5 +1,36 @@
-Fast VPN 3.12.1 (versionCode 1018) - work log
+Fast VPN 3.13.0 (versionCode 1019) - work log
 ================================================
+
+Goal of 3.13.0: DNS tunnel by resolver IP
+-----------------------------------------
+[x] core/internal/dnstt: Probe (dnstt poll under the zone, valid TXT answer),
+    Exchange over udp/DoH/DoT, Options.Resolvers/Parallel/MTU, Plans():
+    several UDP resolvers at once (multiUDPConn, round robin, a resolver
+    answering under 25% is skipped), then each resolver alone.
+    mobile/paths.go openDnstt tries the plans in turn within dnsttTime.
+    Checked locally against a real dnstt-server (multi plan with a dead
+    resolver, single plan fallback, 34 KB echo through SOCKS).
+[x] core/internal/dnsscan + POST /api/mobile/dnsscan (NDJSON like cfscan):
+    seeds iran, iran_ranges, public; user lines with CIDR and a.b.c.x;
+    plain A query test and dnstt test; sorted tunnel-ok then time.
+[x] app: DnsTunnel.kt (links dnstt://, slipnet:// type dnstt, dnst:// dnstt
+    with socks backend; resolver normalize/sort/fallback), AppSettings
+    tunnelProfiles/tunnelDefault/dnsResolvers/dnsParallel (3.12 server
+    migrated), ModeRequest sends resolvers + parallel, DNS screen rebuilt
+    (ui/DnsScreen.kt, ui/DnsState.kt). Tests: DnsTunnelTest.
+[x] server/dnstt-setup.sh + server/README.md (fa/en).
+[x] CI green on 0bb3eca (run 48945849996).
+
+Not done / ideas (3.13)
+- Not tested inside Iran or on a phone; the seed list of Iranian resolvers
+  and ranges is a starting point, the scan decides what works.
+- NoizDNS, VayDNS, Slipstream and SSH-backed links are refused with a
+  message (different wire formats or backends).
+- The scanner's tunnel test includes the server's up-to-1 s poll hold;
+  tunnel_ms is for ranking only.
+
+Fast VPN 3.12.1 (versionCode 1018)
+----------------------------------
 
 Branch: dev. main stays at the last clean release (3.11.0) until dev builds clean in CI.
 
