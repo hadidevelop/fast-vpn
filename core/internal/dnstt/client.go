@@ -32,15 +32,29 @@ type Options struct {
 	// SocksUser and SocksPass log in to the server's SOCKS5 proxy.
 	SocksUser string `json:"socks_user,omitempty"`
 	SocksPass string `json:"socks_pass,omitempty"`
+	// Resolvers are more resolvers, tried after Resolver when it fails,
+	// and spread over at once when Parallel is set (plain UDP only).
+	Resolvers []string `json:"resolvers,omitempty"`
+	Parallel  bool     `json:"parallel,omitempty"`
+	// MTU, when set below what the domain allows, keeps queries shorter:
+	// some resolvers drop long names.
+	MTU int `json:"mtu,omitempty"`
 	// Dial, when set, reaches an https:// or tls:// resolver through
 	// another hop (a chain). A udp:// resolver cannot go through one.
 	Dial func(ctx context.Context, target string) (net.Conn, error) `json:"-"`
+
+	multi bool
 }
 
-// Chainable reports whether the resolver can be reached through another hop.
+// Chainable reports whether a resolver can be reached through another hop.
 func (o Options) Chainable() bool {
-	r := strings.TrimSpace(o.Resolver)
-	return strings.HasPrefix(r, "https://") || strings.HasPrefix(r, "tls://")
+	for _, r := range append([]string{o.Resolver}, o.Resolvers...) {
+		r = strings.TrimSpace(r)
+		if strings.HasPrefix(r, "https://") || strings.HasPrefix(r, "tls://") {
+			return true
+		}
+	}
+	return false
 }
 
 // DefaultResolver is used when the user gives none.
@@ -138,7 +152,19 @@ func (c *Client) Connect(ctx context.Context, o Options) error {
 	if mtu < 80 {
 		return fmt.Errorf("dnstt: the domain %s is too long", o.Domain)
 	}
-	remote, pc, err := transport(o.Resolver, o.Dial)
+	if o.MTU >= 60 && o.MTU < mtu {
+		mtu = o.MTU
+	}
+	var (
+		remote net.Addr
+		pc     net.PacketConn
+	)
+	if o.multi {
+		pc, err = newMultiUDP(o.Resolvers)
+		remote = turbotunnel.DummyAddr{}
+	} else {
+		remote, pc, err = transport(o.Resolver, o.Dial)
+	}
 	if err != nil {
 		return fmt.Errorf("dnstt: resolver: %w", err)
 	}

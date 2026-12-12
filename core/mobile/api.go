@@ -98,6 +98,7 @@ func registerAPI() {
 	})
 	registerModesAPI()
 	registerCFScanAPI()
+	registerDNSScanAPI()
 }
 
 type statusReply struct {

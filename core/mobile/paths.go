@@ -369,7 +369,54 @@ func openPsiphon(ctx context.Context, o psiphon.Options) (streamPath, error) {
 	return &psiphonPath{c: c}, nil
 }
 
+// openDnstt tries each of the resolver plans in turn (dnstt.Options.Plans),
+// giving each a fair share of the time left, and keeps the first that
+// carries a test stream.
 func openDnstt(ctx context.Context, o dnstt.Options) (streamPath, error) {
+	plans := o.Plans()
+	if len(plans) == 0 {
+		return nil, errors.New("dnstt after another mode needs a DoH (https://) or DoT (tls://) resolver")
+	}
+	var firstErr error
+	for i, p := range plans {
+		share := dnsttTime / time.Duration(len(plans))
+		if dl, ok := ctx.Deadline(); ok {
+			left := time.Until(dl)
+			if left < 3*time.Second {
+				break
+			}
+			share = left / time.Duration(len(plans)-i)
+		}
+		if share < dnsttTryMin {
+			share = dnsttTryMin
+		}
+		tctx, cancel := context.WithTimeout(ctx, share)
+		path, err := openDnsttOnce(tctx, p)
+		cancel()
+		if err == nil {
+			if i > 0 {
+				logx.Info("dnstt: connected through resolver %d of %d", i+1, len(plans))
+			}
+			return path, nil
+		}
+		logx.Info("dnstt: resolver plan %d of %d failed: %v", i+1, len(plans), err)
+		if firstErr == nil {
+			firstErr = err
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if firstErr == nil {
+		firstErr = errors.New("dnstt: no resolver answered")
+	}
+	return nil, firstErr
+}
+
+// dnsttTryMin is the least time one resolver gets before the next is tried.
+const dnsttTryMin = 8 * time.Second
+
+func openDnsttOnce(ctx context.Context, o dnstt.Options) (streamPath, error) {
 	c := &dnstt.Client{}
 	if err := c.Connect(ctx, o); err != nil {
 		return nil, err
